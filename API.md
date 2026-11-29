@@ -1006,6 +1006,8 @@ struct FrameBackendOptions {
 
 私有 [MapCompositionWin32](src/ui/surface/win32/MapCompositionWin32.h) 在 UI 线程拥有场景和最终帧命令；[MapNativeOverlayWin32](src/ui/surface/win32/MapNativeOverlayWin32.h) 同步借用原生绘制上下文，将原生覆盖操作转换为自有命令及资源。它们不拥有世界、模拟或 D3D 设备；失败通过 `cancel() / release()` 清理，由宿主选择软件回退。
 
+私有 `MapNativeOverlayWin32::emitIndexedHalfBlend()` 借用源索引图和 256 项颜色表。颜色表项保存源颜色各通道已截断的半值，透明索引使用 `transparentHalfColor`。适配器裁剪目标矩形，按目标到源的整数坐标映射生成有序 `NativeLookup` 命令。GPU 将源半值与目标通道的截断半值相加，得到和软件参考一致的结果。`MapNativeOverlayReport::indexedHalfBlendDraws` 记录成功发出的非空混色命令。目标坐标原点、颜色或资源无效时，沿用原生覆盖的拒绝和回退处理。
+
 [D3D11FramePresenterWin32::presentMap()](src/runtime/presentation/win32/D3D11FramePresenterWin32.h) 接收 `MapDrawFrame`，复用既有设备、交换链与窗口线程所有权。[MapRasterD3D11.inl](src/runtime/presentation/win32/MapRasterD3D11.inl) 准备资源和顺序命令，[MapRaster.hlsl](src/runtime/presentation/win32/MapRaster.hlsl) 执行融合地图合成。正常路径不接收完整 CPU 地图图像，也不逐帧读回 GPU 图像参与组成；诊断读回仅用于显式对照。
 
 `report()` 的 `mapDraws / mapRejected` 区分成功绘制与拒绝，计时的 `mapRaster` 标记地图合成样本。GPU 查询包含融合合成过程，不能解释为单一图层耗时；CPU 准备、上传提交、Present 和窗口延迟分别记录，不能相加推定总耗时或屏幕帧率。

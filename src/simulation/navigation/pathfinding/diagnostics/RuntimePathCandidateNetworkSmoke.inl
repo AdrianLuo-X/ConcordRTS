@@ -14,24 +14,37 @@ int finalTick() {
 }
 constexpr std::uint64_t Seed=0x3141592653589793ULL;
 void check(bool value,const std::string& error){if(!value) throw std::runtime_error(error);}
-fs::path projectRoot(){
- const auto root=fs::current_path();
- check(fs::is_regular_file(root/"CMakeLists.txt") && fs::is_regular_file(root/"src/runtime/host/RuntimeShell.cpp"),"run the diagnostic from the project root");
+fs::path environmentPath(const char* name) {
+ const auto* value=std::getenv(name);
+ return value?fs::path(value):fs::path{};
+}
+fs::path projectRoot() {
+ const auto root=fs::weakly_canonical(fs::current_path());
+ check(fs::is_regular_file(root/"CMakeLists.txt") && fs::is_regular_file(root/"src/runtime/host/RuntimeShell.cpp"),
+     "run the diagnostic from the project root");
  return root;
 }
-fs::path recordPath(const fs::path& path){
- const auto output=fs::absolute(path).lexically_normal(); std::string normalized=output.generic_string();
- std::transform(normalized.begin(),normalized.end(),normalized.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
- std::string allowed=(projectRoot()/"build/smoke/path-candidate").lexically_normal().generic_string()+"/";
- std::transform(allowed.begin(),allowed.end(),allowed.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
- check(normalized.starts_with(allowed),"path is outside build/smoke/path-candidate");return output;
+fs::path recordPath(const fs::path& path) {
+ const auto output=fs::weakly_canonical(fs::absolute(path).lexically_normal());
+ const auto diagnosticRoot=projectRoot()/"build"/"smoke";
+ fs::path outputRoot=diagnosticRoot/"path-candidate";
+ if (const auto configured=environmentPath("CONCORD_S44_ROUND"); !configured.empty()) {
+  const auto round=fs::weakly_canonical(configured);
+  check(round.parent_path()==diagnosticRoot/"joint-diagnostics" && fs::is_directory(round),
+      "expected a project-local diagnostic round");
+  outputRoot=round/"samples";
+ }
+ const auto relative=output.lexically_relative(outputRoot);
+ check(!relative.empty() && relative!="." && *relative.begin()!="..",
+     "diagnostic output must be inside the selected project-local output directory");
+ return output;
 }
 void textFile(const fs::path& path,const std::string& text){
  std::string error;check(runtimeWriteFileAtomically(path,[&](std::ostream& out,std::string& e){out<<text;if(!out){e="S37 output write failed";return false;}return true;},error),error);
 }
 int marker(const fs::path& path){std::ifstream in(path);int tick=-1;if(in)in>>tick;return tick;}
 std::string hex(std::uint64_t value){std::ostringstream out;out<<std::hex<<std::setw(16)<<std::setfill('0')<<value;return out.str();}
-void initializeActualMap(RuntimeWindowState& state,const RuntimeConfig& config){
+void initializeActualMap(RuntimeWindowState& state,const RuntimeConfig& config,bool preparePresentation=false){
  state.config=config;state.runtimePreferencePersistenceEnabled=false;applyRuntimeConfigPreferences(state);
  RuntimeLoadingWindowState loading;
  check(prepareRuntimeLoadingMapStartPlan(loading,state),"original map/start plan failed: "+state.report.errorMessage);
@@ -39,6 +52,14 @@ void initializeActualMap(RuntimeWindowState& state,const RuntimeConfig& config){
  check(initializeRuntimeSkirmishStart(state,&loading.mapStartAssignments,&loading.mapStartAssignments),"original native skirmish start failed: "+state.economy.skirmishStatus);
  check(initializeRuntimeTriggers(state),"original triggers failed: "+state.triggers.status);
  check(state.report.success&&state.theaterLoaded&&state.artLoaded&&state.rulesLoaded,"original assets did not load");
+ if (preparePresentation) {
+  // Production prepares these resources before publishing the first LAN
+  // state. Do the same for both peers, including the one with no window.
+  state.stableRuntimeResourceTracking = true;
+  std::string error;
+  check(prewarmRuntimeFirstFrameResources(state, loading, error, false),
+      "S44 production first-frame preparation failed: " + error);
+ }
 }
 struct ProductionCheckpoint {RuntimeProductionLaneOrder order;int credits=0;};
 void writeProductionRows(const RuntimeWindowState& state,std::ostream& out){
@@ -69,8 +90,9 @@ void verifyNativeProductionProgress(const RuntimeWindowState& state,const Runtim
 }
 struct Evidence {
  RuntimeWindowState& state;fs::path dir;std::string role;std::ofstream hashes,objects,commands,production,paths;std::vector<double> times;std::map<std::string,ProductionCheckpoint> productionCheckpoints;int last=-1;
- Evidence(RuntimeWindowState& world,fs::path path,std::string peer):state(world),dir(std::move(path)),role(std::move(peer)),
-  hashes(dir/(role+"-ticks.tsv")),objects(dir/(role+"-objects.tsv")),commands(dir/(role+"-commands.tsv")),production(dir/(role+"-production.tsv")),paths(dir/(role+"-paths.tsv")){
+ const bool checkpointSnapshotsOnly;
+ Evidence(RuntimeWindowState& world,fs::path path,std::string peer,bool checkpointOnly):state(world),dir(std::move(path)),role(std::move(peer)),
+  hashes(dir/(role+"-ticks.tsv")),objects(dir/(role+"-objects.tsv")),commands(dir/(role+"-commands.tsv")),production(dir/(role+"-production.tsv")),paths(dir/(role+"-paths.tsv")),checkpointSnapshotsOnly(checkpointOnly){
   check(hashes&&objects&&commands&&production&&paths,"private evidence files could not open");
   paths<<"tick\tid\ttargetX\ttargetY\tpending\tpendingGoalX\tpendingGoalY\tpath\n";
   hashes<<"tick\tauthoritativeHash\tworldHash\tobjects\tprojectiles\treplayEvents\tcommandsApplied\tcommandsNoOp\n";
@@ -81,11 +103,17 @@ struct Evidence {
  void observe(){
   check(state.tick>last&&(last<0||state.tick==last+1),"completed tick was skipped/repeated/backward");std::string error;
   const auto identity=runtimeMultiplayerSnapshotSmokeIdentity(state,static_cast<std::uint64_t>(state.tick)+1U,"s37-tick-"+std::to_string(state.tick),RuntimeMultiplayerSnapshotKind::Save);
-  RuntimeMultiplayerSnapshotMemoryImage image;
-  check(identity.authoritativeStateHash&&exportRuntimeMultiplayerSnapshotV15(state,identity,image,error),"tick "+std::to_string(state.tick)+" complete original snapshot export: "+error);
-  const auto stem=role+"-tick-"+std::to_string(state.tick);
-  if(state.tick==0||state.tick==SaveTick||state.tick==finalTick())check(writeRuntimeMultiplayerSnapshotFile((dir/(stem+".snapshot.ini")).string(),image.bytes,error),error);
-  if(state.tick==0||state.tick==SaveTick||state.tick==finalTick())check(writeRuntimeReplayEventSnapshotsToFile(state,(dir/(stem+".events.txt")).string(),error),error);
+  check(identity.authoritativeStateHash!=0,"complete authority at tick "+std::to_string(state.tick));
+  const bool checkpoint=state.tick==0||state.tick==SaveTick||state.tick==finalTick();
+  if(checkpoint||!checkpointSnapshotsOnly){
+   RuntimeMultiplayerSnapshotMemoryImage image;
+   check(exportRuntimeMultiplayerSnapshotV15(state,identity,image,error),"tick "+std::to_string(state.tick)+" complete original snapshot export: "+error);
+   if(checkpoint){
+    const auto stem=role+"-tick-"+std::to_string(state.tick);
+    check(writeRuntimeMultiplayerSnapshotFile((dir/(stem+".snapshot.ini")).string(),image.bytes,error),error);
+    check(writeRuntimeReplayEventSnapshotsToFile(state,(dir/(stem+".events.txt")).string(),error),error);
+   }
+  }
   const auto& events=materializeRuntimeReplayEventSnapshots(state);
   hashes<<state.tick<<'\t'<<identity.authoritativeStateHash<<'\t'<<state.world.deterministicSimulationStateHash()<<'\t'<<state.world.getObjects().size()<<'\t'<<state.projectiles.size()<<'\t'<<events.size()<<'\t'<<state.multiplayerGameplayCommandsApplied<<'\t'<<state.multiplayerGameplayCommandsNoOp<<'\n';
   for(const auto& o:state.world.getObjects())objects<<state.tick<<'\t'<<o.instanceId<<'\t'<<o.type<<'\t'<<o.owner<<'\t'<<static_cast<int>(o.kind)<<'\t'<<o.x<<'\t'<<o.y<<'\t'<<o.level<<'\t'<<o.health<<'\t'<<o.alive<<'\t'<<o.facing<<'\t'<<o.turretFacing<<'\t'<<o.mission<<'\t'<<o.renderX<<'\t'<<o.renderY<<'\t'<<o.renderLevel<<'\t'<<o.movementAnimationDistance<<'\t'<<o.weaponCooldownTicksRemaining<<'\n';
@@ -153,7 +181,15 @@ int run(){
  const auto option=[](const char* name){const auto* value=std::getenv(name);check(value&&*value,std::string("missing private option ")+name);return std::string(value);};
  const auto role=option("CONCORD_PATH_CANDIDATE_NETWORK_ROLE"),phase=option("CONCORD_PATH_CANDIDATE_NETWORK_PHASE");const bool host=role=="host";
  check(host||role=="client","invalid role");check(phase=="full"||phase=="export"||phase=="restore","invalid phase");
- auto dir=recordPath(option("CONCORD_PATH_CANDIDATE_NETWORK_DIR")),savePath=recordPath(option("CONCORD_PATH_CANDIDATE_NETWORK_SAVE")),configPath=recordPath(option("CONCORD_PATH_CANDIDATE_NETWORK_CONFIG"));(void)projectRoot();
+ const auto optionPath=[](const char* name) {
+  const auto value=environmentPath(name);
+  check(!value.empty(),"missing private LAN path");
+  return recordPath(value);
+ };
+ auto dir=optionPath("CONCORD_PATH_CANDIDATE_NETWORK_DIR"),
+      savePath=optionPath("CONCORD_PATH_CANDIDATE_NETWORK_SAVE"),
+      configPath=optionPath("CONCORD_PATH_CANDIDATE_NETWORK_CONFIG");
+ (void)projectRoot();
  fs::create_directories(dir);check(!fs::exists(dir/(role+"-ticks.tsv"))&&!fs::exists(dir/"timing-only-summary.txt"),"output exists; choose a fresh S37 run directory");
  RuntimeConfigOverrides overrides;overrides.configPath=configPath.string();overrides.resourceRootPath=(projectRoot()/"RedAlert2").string();overrides.localDataRootPath=(projectRoot()/"local_data").string();overrides.defaultMapPath=(projectRoot()/"local_data/resources/mix_exports/multimd/2peaks.map").string();
  auto base=loadRuntimeConfig(overrides);RuntimeMultiplayerCompatibility compatibility;std::string error;check(makeRuntimeMultiplayerMenuCompatibility(base,compatibility,error),error);
@@ -186,17 +222,30 @@ int run(){
   if(host&&!started&&flow.canStart(error)){const auto start=flow.startMatch(phase=="restore"?saved.descriptor.identity.snapshotTick+1:1);check(start.succeeded,"match start rejected: "+start.reason);started=true;}
  }
  RuntimeMultiplayerLaunchConfigResult launch;check(flow.makeLaunchConfig(base,launch,error),error);auto bridge=flow.takeRunningBridge(error);check(bridge&&bridge->beginPreAttachMaintenance(error),error);
- auto world=std::make_unique<RuntimeWindowState>();RuntimeSnapshotActiveStateScope active(*world);auto loadingBegin=std::chrono::steady_clock::now();initializeActualMap(*world,launch.config);double loadingMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-loadingBegin).count();
+ const bool jointAcceptance=!environmentPath("CONCORD_S44_ROUND").empty();
+ auto world=std::make_unique<RuntimeWindowState>();RuntimeSnapshotActiveStateScope active(*world);auto loadingBegin=std::chrono::steady_clock::now();initializeActualMap(*world,launch.config,jointAcceptance);double loadingMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-loadingBegin).count();
  // Original lan() synchronization handoff joins loading maintenance. Retain
  // its terminal state/cause before the normal participation validator runs.
  const bool maintenanceRunningBeforeHandoff=bridge->preAttachMaintenanceRunning();const auto maintenancePumps=bridge->preAttachMaintenancePumpCount();
  const auto handoffPhase=bridge->lan().phase();std::ostringstream handoff;
  handoff<<"phase="<<static_cast<int>(handoffPhase)<<" maintenanceWasRunning="<<maintenanceRunningBeforeHandoff<<" maintenancePumps="<<maintenancePumps<<" fatal="<<bridge->fatal()<<" reason="<<bridge->fatalReason()<<'\n';
  textFile(dir/(role+"-pre-attach.txt"),handoff.str());
- RuntimeMultiplayerRuntimeAttachmentState attachment;Evidence evidence(*world,dir,role);attachObserved(*world,*bridge,attachment,evidence);evidence.observe();std::ofstream authored(dir/(role+"-authored.tsv"));authored<<"captureCompletedTick\tcommandType\n";author(*world,*bridge,world->tick,authored);textFile(dir/(role+".input-ready"),std::to_string(world->tick));
+ RuntimeMultiplayerRuntimeAttachmentState attachment;Evidence evidence(*world,dir,role,jointAcceptance);attachObserved(*world,*bridge,attachment,evidence);evidence.observe();std::ofstream authored(dir/(role+"-authored.tsv"));authored<<"captureCompletedTick\tcommandType\n";author(*world,*bridge,world->tick,authored);textFile(dir/(role+".input-ready"),std::to_string(world->tick));
+ std::optional<RuntimeMainFrameContractDetail::RuntimeLanFrameDiagnostic> presentation;
+ if (const char* backend = std::getenv("CONCORD_S44_LAN_FRAME")) {
+  check(host&&jointAcceptance,"S44 LAN presentation is limited to the S44 host");
+  const auto* workers=std::getenv("CONCORD_PATH_CANDIDATE_WORKERS");
+  const std::string_view selected=workers?workers:"0";
+  check(selected=="0"||selected=="1"||selected=="2"||selected=="4","invalid S44 LAN frame worker count");
+  presentation.emplace(*world,backend,static_cast<unsigned>(selected.front()-'0'));
+  presentation->present();
+ }
  const int target=phase=="export"?SaveTick:finalTick();bool saveProposed=false,saveCommitted=phase=="restore";RuntimeMultiplayerSnapshotMemoryImage saveImage;
  while(true){check(std::chrono::steady_clock::now()<deadline,"actual world/save/hash proof timed out");const int before=world->tick;const bool peerReady=marker(dir/(host?"client.input-ready":"host.input-ready"))>=before;
+  if(presentation)presentation->serviceWindow();
   auto pump=bridge->pump(host&&before<target&&peerReady&&(before!=SaveTick||saveCommitted),1);check(pump.succeeded,"original bridge failed at tick "+std::to_string(world->tick)+": "+pump.error);
+  if (presentation && world->tick != before && (world->tick % 20 == 0 || world->tick == target))
+   presentation->present();
   if(world->tick!=before){check(world->tick==before+1,"pump committed more than one tick");author(*world,*bridge,world->tick,authored);textFile(dir/(role+".input-ready"),std::to_string(world->tick));}
   if(host&&phase!="restore"&&world->tick==SaveTick&&peerReady&&!saveProposed){auto identity=runtimeMultiplayerSnapshotSmokeIdentity(*world,1000,"s37-save-60",RuntimeMultiplayerSnapshotKind::Save);check(exportRuntimeMultiplayerSnapshotV15(*world,identity,saveImage,error),"original Save export: "+error);
    RuntimeMultiplayerSaveLoadProposal proposal;proposal.timelineEpoch=bridge->lan().session().timelineEpoch();proposal.proposalId=1000;proposal.kind=RuntimeMultiplayerSaveLoadKind::Save;proposal.proposerPeerId="s37-host";proposal.descriptor=saveImage.descriptor;proposal.tick=identity.snapshotTick;proposal.snapshotId=identity.snapshotToken;proposal.snapshotFingerprint=saveImage.descriptor.snapshotFingerprint;auto proposed=bridge->proposeSaveLoad(proposal,saveImage.bytes);check(proposed.succeeded,"original Save proposal: "+proposed.reason);saveProposed=true;}
@@ -223,12 +272,17 @@ int run(){
  if(world->pathCandidateRunner){const auto& stats=world->pathCandidateRunner->stats();
   check(stats.adopted>0&&stats.mismatches==0&&stats.synchronousFallbacks==0,"real peer did not adopt candidate tasks cleanly");
   textFile(dir/(role+"-candidate-tasks.txt"),"adopted="+std::to_string(stats.adopted)+" submitted="+std::to_string(stats.submitted)+"\n");}
+ if (presentation) {
+  check(presentation->draws() > 1, "S44 LAN match did not present multiple committed ticks");
+  std::cout << "S44 LAN host map draws=" << presentation->draws() << " drawAuthorityUnchanged=1\n";
+  presentation.reset();
+ }
  bridge->detachRuntime();world->multiplayerIntentRouter.setCaptureCallback({});world->multiplayerBridge=nullptr;attachment.attached=false;bridge->lan().close();std::cout<<"S37 actual-product two-process proof passed: "<<summary.str();return 0;
 }
 // Actual map resources and production loading/reset/save/replay entries. Each
 // map session is destroyed (stop/join) before loading the next real map.
 int lifecycle() {
- const auto* configured=std::getenv("CONCORD_PATH_CANDIDATE_LIFECYCLE_OUTPUT");check(configured&&*configured,"private lifecycle output required");
+ const auto configured=environmentPath("CONCORD_PATH_CANDIDATE_LIFECYCLE_OUTPUT");check(!configured.empty(),"private lifecycle output required");
  const auto dir=recordPath(configured);check(fs::create_directory(dir),"lifecycle output must be new");
  RuntimeConfigOverrides overrides;overrides.configPath=(dir.parent_path()/"lifecycle-private.ini").string();
  overrides.resourceRootPath=(projectRoot()/"RedAlert2").string();overrides.localDataRootPath=(projectRoot()/"local_data").string();

@@ -116,6 +116,35 @@ int main() {
         check(!native.report().cacheHit,"fast selector invalidates scalar reference cache");
         check(gpu->presentMap({list,5,384,224}),"GPU exact accelerated native packet");check(same(probe,reference),"fast native equals full reference and complete original CPU BGRA including alpha/XOR/text/clip");
         std::uint64_t sequence=6;
+        {
+            const RuntimeInputPixelRect destination{-3,90,19,107}, clip{0,93,14,104};
+            const RuntimeInputPixelSize sourceSize{3,2};
+            const std::array<unsigned char,6> indices{0,1,2,2,0,1};
+            const std::array<std::uint32_t,3> palette{0,0x00e55d39U,0x001dab47U};
+            std::array<std::uint32_t,256> halfColors;
+            halfColors.fill(MapNativeOverlayWin32::transparentHalfColor);
+            for(std::size_t i=1;i<palette.size();++i)halfColors[i]=(palette[i]&0x00fefefeU)>>1U;
+            base(list,reference,0x7139U);
+            const auto dc=native.begin(reference.memoryDc,384,224,list);
+            check(dc!=nullptr,"native indexed TransLucent50 capture");
+            const auto nativePixel=RGB(43,189,253);
+            SetPixelV(reference.memoryDc,5,98,nativePixel);SetPixelV(dc,5,98,nativePixel);
+            GdiFlush();
+            auto* pixels=static_cast<std::uint32_t*>(reference.pixels);
+            for(int y=clip.top;y<clip.bottom;++y)for(int x=clip.left;x<clip.right;++x){
+                const int row=(y-destination.top)*sourceSize.height/(destination.bottom-destination.top);
+                const int col=(x-destination.left)*sourceSize.width/(destination.right-destination.left);
+                const auto index=indices[static_cast<std::size_t>(row*sourceSize.width+col)];
+                if(index==0)continue;
+                auto& pixel=pixels[static_cast<std::size_t>(y)*reference.width+x];
+                pixel=((pixel&0x00fefefeU)>>1U)+((palette[index]&0x00fefefeU)>>1U);
+            }
+            check(native.emitIndexedHalfBlend(destination,clip,sourceSize,indices,halfColors),"ordered indexed half blend emitted");
+            SetPixelV(reference.memoryDc,6,99,nativePixel);SetPixelV(dc,6,99,nativePixel);
+            check(native.finish()&&native.report().indexedHalfBlendDraws==1,"completed half blend and surrounding native commands");
+            check(gpu->presentMap({list,sequence++,384,224}),"actual GPU indexed half blend");
+            check(same(probe,reference),"TransLucent50 full BGRA matches CPU with odd channels, stretch, transparency and clipping");
+        }
         for(const auto offset:std::array<RuntimeScreenShakeOffset,6>{{{9,7},{-11,8},{13,-9},{-15,-12},{384,224},{-384,-224}}}) {
             base(list,reference,0x71abU);HDC dc=native.begin(reference.memoryDc,384,224,list);check(dc!=nullptr,"screen-shake capture");
             paint(reference.memoryDc,source.dc(),0,RGB(19,29,39));paint(dc,source.dc(),0,RGB(19,29,39));

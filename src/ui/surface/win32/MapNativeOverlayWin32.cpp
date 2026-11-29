@@ -30,7 +30,7 @@ struct MapNativeOverlayWin32::Impl {
     std::vector<NativeOverlayLayer> cacheLayers;
     std::vector<NativeOverlayTable> cacheTables;
     std::uint64_t cacheScratch=0,cachePixels=0;
-    bool failed=false,cacheFullReplay=false;
+    bool failed=false,cacheFullReplay=false,unitPixelOrigin=false;
     std::array<DWORD,4> fontEnvironment{},cachedFontEnvironment{};
     bool ownsThread() const noexcept {return thread==GetCurrentThreadId();}
     void fail(const char* reason) noexcept {
@@ -159,8 +159,13 @@ HDC MapNativeOverlayWin32::begin(HDC reference,int width,int height,MapDrawList&
         SetStretchBltMode(p.meta,GetStretchBltMode(reference));
         for(const int kind:{OBJ_FONT,OBJ_PEN,OBJ_BRUSH}){const auto object=GetCurrentObject(reference,static_cast<UINT>(kind));if(object)SelectObject(p.meta,object);}
         POINT origin{};
-        if(GetWindowOrgEx(reference,&origin)&&(origin.x||origin.y))SetWindowOrgEx(p.meta,origin.x,origin.y,nullptr);
-        if(GetViewportOrgEx(reference,&origin)&&(origin.x||origin.y))SetViewportOrgEx(p.meta,origin.x,origin.y,nullptr);
+        const bool windowOriginKnown=GetWindowOrgEx(reference,&origin)!=FALSE;
+        const bool windowOriginZero=windowOriginKnown&&!origin.x&&!origin.y;
+        if(windowOriginKnown&&!windowOriginZero)SetWindowOrgEx(p.meta,origin.x,origin.y,nullptr);
+        const bool viewportOriginKnown=GetViewportOrgEx(reference,&origin)!=FALSE;
+        const bool viewportOriginZero=viewportOriginKnown&&!origin.x&&!origin.y;
+        if(viewportOriginKnown&&!viewportOriginZero)SetViewportOrgEx(p.meta,origin.x,origin.y,nullptr);
+        p.unitPixelOrigin=windowOriginZero&&viewportOriginZero;
         if(GetCurrentPositionEx(reference,&origin))MoveToEx(p.meta,origin.x,origin.y,nullptr);
         HRGN clip=CreateRectRgn(0,0,0,0);
         if(!clip){p.fail("native-reference-clip");p.discard();return nullptr;}
@@ -180,6 +185,64 @@ bool MapNativeOverlayWin32::emit(MapDrawCommand command) noexcept {
         if(command.kind==MapDrawKind::Shift)++p.report.shifts;
         p.pending();return true;}
     catch(...){p.fail("native-command-budget");return false;}
+}
+bool MapNativeOverlayWin32::emitIndexedHalfBlend(RuntimeInputPixelRect destination, RuntimeInputPixelRect clip,
+    RuntimeInputPixelSize source, std::span<const unsigned char> indices,
+    const std::array<std::uint32_t,256>& halfColors) noexcept {
+    if(!active())return false;
+    auto& p=*impl_;
+    const auto width=static_cast<std::int64_t>(destination.right)-destination.left;
+    const auto height=static_cast<std::int64_t>(destination.bottom)-destination.top;
+    if(!p.unitPixelOrigin||width<=0||height<=0||source.width<=0||source.height<=0
+        ||static_cast<std::uint64_t>(source.width)*source.height>indices.size()){
+        p.fail("native-indexed-half-blend-input");return false;
+    }
+    MapDrawCommand command;
+    command.left=std::max({0,destination.left,clip.left});
+    command.top=std::max({0,destination.top,clip.top});
+    command.right=std::min({p.width,destination.right,clip.right});
+    command.bottom=std::min({p.height,destination.bottom,clip.bottom});
+    if(command.left>=command.right||command.top>=command.bottom)return true;
+    command.kind=MapDrawKind::NativeLookup;
+    command.originX=command.left;command.originY=command.top;
+    command.width=static_cast<std::uint32_t>(command.right-command.left);
+    command.height=static_cast<std::uint32_t>(command.bottom-command.top);
+    command.stride=command.width*static_cast<std::uint32_t>(sizeof(NativePixelDescriptor));
+    if(static_cast<std::uint64_t>(command.stride)*command.height>MapDrawList::maxBytes){
+        p.fail("native-indexed-half-blend-budget");return false;
+    }
+    try {
+        std::vector<NativePixelDescriptor> pixels(static_cast<std::size_t>(command.width)*command.height);
+        std::vector<NativeOverlayTable> tables;
+        std::array<std::uint32_t,256> tableForIndex{};
+        for(int y=command.top;y<command.bottom;++y) {
+            const auto sourceY=static_cast<std::size_t>((static_cast<std::int64_t>(y)-destination.top)*source.height/height);
+            for(int x=command.left;x<command.right;++x) {
+                const auto sourceX=static_cast<std::size_t>((static_cast<std::int64_t>(x)-destination.left)*source.width/width);
+                const auto index=indices[sourceY*static_cast<std::size_t>(source.width)+sourceX];
+                const auto half=halfColors[index];
+                if(half==transparentHalfColor)continue;
+                if((half&0xff808080U)!=0U){p.fail("native-indexed-half-blend-color");return false;}
+                auto& tableNumber=tableForIndex[index];
+                if(!tableNumber){
+                    auto& table=tables.emplace_back().colors;
+                    for(std::uint32_t value=0;value<table.size();++value){
+                        const auto channel=value>>1U;
+                        table[value]=half+channel*0x00010101U;
+                    }
+                    tableNumber=static_cast<std::uint32_t>(tables.size());
+                }
+                pixels[static_cast<std::size_t>(y-command.top)*command.width+static_cast<std::size_t>(x-command.left)]={2,tableNumber-1};
+            }
+        }
+        if(tables.empty())return true;
+        command.offset=p.list->internValues<NativePixelDescriptor>(pixels);
+        command.palette=p.list->internValues<NativeOverlayTable>(tables);
+        command.parameter=static_cast<std::uint32_t>(tables.size());
+        if(!emit(command))return false;
+        ++p.report.indexedHalfBlendDraws;
+        return true;
+    } catch(...) {p.fail("native-indexed-half-blend-allocation");return false;}
 }
 bool MapNativeOverlayWin32::finish() noexcept {
     if(!impl_||!impl_->ownsThread()||!impl_->meta)return false;

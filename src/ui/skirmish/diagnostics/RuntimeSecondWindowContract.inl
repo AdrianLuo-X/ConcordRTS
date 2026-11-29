@@ -285,7 +285,12 @@ struct SecondWindowVisit {
         check(state.selection.accepted==accept&&state.closing,"real accept/close transition completes");
         check(!IsWindow(handle)&&(!software||!software->alive()),"native window actually destroyed");
         check(authority==std::tuple(state.config.fixedTickHz,state.config.simulationRandomSeed,state.config.multiplayerSetupHash,state.config.multiplayerTimelineEpoch),"no authority/tick/RNG change from menu events");
-        samples.push_back({"15-closed",secondWindowController(state),0,0,{}});
+        auto closedController = secondWindowController(state);
+        std::ofstream closedObservation(output/"15-closed.txt",std::ios::binary);
+        closedObservation << closedController;
+        closedObservation.close();
+        check(closedObservation.good(),"save complete post-close controller/setup observation");
+        samples.push_back({"15-closed",std::move(closedController),0,0,{}});
         if(software){check(statistics.successful>0&&statistics.attempted>=statistics.successful,"real S38 presentation counters");check(state.softwareFailure.empty(),"capture/focus API errors are not swallowed");}
         std::ofstream trace(output/"input.txt");trace<<inputs.str();
         std::ofstream nativeEvents(output/"adapter-events.txt");

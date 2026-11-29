@@ -42,6 +42,103 @@ struct Probe final : concord::ui::win32::MapFrameProbeWin32 {
 };
 bool sameColor(const std::vector<unsigned char>& a,const std::vector<unsigned char>& b){if(a.size()!=b.size())return false;for(std::size_t i=0;i<a.size();++i)if(i%4!=3&&a[i]!=b[i])return false;return true;}
 std::uint64_t colorHash(const std::vector<unsigned char>& p){std::uint64_t h=14695981039346656037ULL;for(std::size_t i=0;i<p.size();++i)if(i%4!=3)h=(h^p[i])*1099511628211ULL;return h;}
+
+bool waitForActualClient(const RuntimeWindowHostWin32& host) {
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    do {
+        if(mapMainFrameClientVisible(host.window(),true)) return true;
+        Sleep(5);
+    } while(std::chrono::steady_clock::now()<deadline);
+    return mapMainFrameClientVisible(host.window(),true,true);
+}
+
+void attachFrameDiagnostic(RuntimeWindowHostWin32& host, auto& state) {
+    host.attachSession(reinterpret_cast<LONG_PTR>(&state));
+}
+
+// The S44 LAN host paints its committed world through the normal Win32 entry.
+// The headless LAN fixture requests observations without owning native handles.
+template<class State>
+class LanFrameDiagnostic {
+public:
+    LanFrameDiagnostic(State& state,std::string_view backend,unsigned workers)
+        :state_(state),host_(runtimeWindowProc),gpu_(backend=="hardware"||backend=="warp") {
+        using namespace concord::presentation;
+        require(backend=="software"||gpu_,"invalid LAN frame backend");
+        state_.frameBackendRequest.frameWorkers=workers;
+        if(gpu_){
+            state_.frameBackendRequest.mapBackend=FrameBackend::D3D11;
+            state_.frameBackendRequest.mapDevice=backend=="warp"?FrameDevice::Warp:FrameDevice::Hardware;
+        }
+        require(host_.create(state_.config.windowWidth,state_.config.windowHeight)
+            ==RuntimeWindowCreateResult::Created,"LAN host window creation failed");
+        const auto window=host_.window();
+        const int left=std::max(0,(GetSystemMetrics(SM_CXSCREEN)-state_.config.windowWidth-24)/2);
+        const int top=std::max(0,(GetSystemMetrics(SM_CYSCREEN)-state_.config.windowHeight-64)/2);
+        require(SetWindowPos(window,HWND_TOPMOST,left,top,0,0,
+            SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)!=FALSE,"LAN host window could not be shown");
+        const auto client=mapMainFrameClientRect(window);
+        require(client.has_value()&&waitForActualClient(host_),"LAN host actual client visibility");
+        attachFrameDiagnostic(host_,state_);
+        centerRuntimeCameraOnCell(state_,*client,state_.economy.skirmishStartCell);
+    }
+
+    ~LanFrameDiagnostic() {
+        state_.mapComposition.release();
+        if(state_.d3d11Presenter)state_.d3d11Presenter->printReport();
+        state_.d3d11Presenter.reset();
+        if(host_.window())host_.attachSession(0);
+        releaseRuntimeBackBuffer(state_.backBuffer);
+        releaseRuntimeBackBuffer(state_.completedFrameBuffer);
+        releaseRuntimeBackBuffer(state_.sidebarStaticBuffer);
+        releaseRuntimeBackBuffer(state_.radarTerrainBuffer);
+        (void)state_.fpsDeviceOverlay.release();
+    }
+
+    void present() {
+        const auto window=host_.window();
+        require(window&&mapMainFrameClientVisible(window,true,true),"LAN host actual client visibility at paint");
+        std::string error;
+        std::vector<std::pair<std::string,std::uint64_t>> beforeTrace,afterTrace;
+        const auto before=runtimeMatchReplayStateHash(state_,error,&beforeTrace);
+        require(before!=0&&error.empty(),"LAN authority before drawing: "+error);
+        const auto previous=submissions();
+        state_.repaintRequested=true;
+        InvalidateRect(window,nullptr,FALSE);
+        SendMessageW(window,WM_PAINT,0,0);
+        require(submissions()>previous,"LAN map presentation did not submit");
+        if(gpu_)require(state_.d3d11Presenter&&state_.d3d11Presenter->active(),"LAN map presentation fell back from D3D11");
+        const auto after=runtimeMatchReplayStateHash(state_,error,&afterTrace);
+        if(after!=before||!error.empty()){
+            std::cerr<<"S44 map draw authority tick="<<state_.tick<<" before="<<before<<" after="<<after<<'\n';
+            const auto [left,right]=std::mismatch(beforeTrace.begin(),beforeTrace.end(),afterTrace.begin(),afterTrace.end());
+            if(left!=beforeTrace.end()&&right!=afterTrace.end())
+                std::cerr<<"S44 first differing authority block: "<<left->first<<" before="<<left->second<<" after="<<right->second<<'\n';
+            throw std::runtime_error("LAN map draw changed complete authority: "+error);
+        }
+        const auto halfBlends=state_.mapComposition.native().report().indexedHalfBlendDraws;
+        if(gpu_&&halfBlends)std::cout<<"S44 LAN indexed half blends tick="<<state_.tick<<" draws="<<halfBlends<<'\n';
+        ++draws_;
+    }
+
+    unsigned draws() const noexcept {return draws_;}
+
+    void serviceWindow() const {serviceFrameDiagnosticWindow();}
+
+private:
+    static void require(bool value,const std::string& why){if(!value)throw std::runtime_error(why);}
+
+    std::uint64_t submissions() const noexcept {
+        if(!gpu_)return state_.softwareFrameCounters.successful;
+        return state_.d3d11Presenter?state_.d3d11Presenter->report().mapDraws:0;
+    }
+
+    State& state_;
+    RuntimeWindowHostWin32 host_;
+    bool gpu_;
+    unsigned draws_=0;
+};
+using RuntimeLanFrameDiagnostic=LanFrameDiagnostic<RuntimeWindowState>;
 }
 bool runRuntimeMainFrameContract(RuntimeWindowState& state,std::string& error)try{
     using namespace RuntimeMainFrameContractDetail;
@@ -56,7 +153,7 @@ bool runRuntimeMainFrameContract(RuntimeWindowState& state,std::string& error)tr
     FixedUiClock uiClock;const auto* oldClock=state.uiClock;Probe probe;probe.fixedClock=true;probe.seconds=11;
     state.uiClock=&uiClock;state.frameProbeWin32=&probe;state.mapFrameProbeWin32=&probe;
     RuntimeWindowHostWin32 host(runtimeWindowProc);require(host.create(800,600)==RuntimeWindowCreateResult::Created,"real WindowHost create");
-    const auto window=host.window();host.attachSession(reinterpret_cast<LONG_PTR>(&state));
+    const auto window=host.window();attachFrameDiagnostic(host,state);
     const char* backend=std::getenv("CONCORD_MAIN_FRAME_BACKEND");
     const bool s39Matrix=backend&&*backend;
     const bool s41Map=std::getenv("CONCORD_MAIN_FRAME_MAP_DRAWING")!=nullptr;
@@ -76,23 +173,29 @@ bool runRuntimeMainFrameContract(RuntimeWindowState& state,std::string& error)tr
         probe.gpuReport=&state.d3d11Presenter->report();
         state.frameBackendInitialized=true;
     }
-    struct Cleanup{RuntimeWindowState& state;RuntimeWindowHostWin32& host;const RuntimeUiClock* clock;~Cleanup(){state.d3d11Presenter.reset();state.frameProbeWin32=nullptr;state.mapFrameProbeWin32=nullptr;state.uiClock=clock;if(host.window()){host.attachSession(0);DestroyWindow(host.window());}releaseRuntimeBackBuffer(state.backBuffer);releaseRuntimeBackBuffer(state.sidebarStaticBuffer);releaseRuntimeBackBuffer(state.radarTerrainBuffer);}} cleanup{state,host,oldClock};
-    RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
-    SetWindowPos(window,HWND_TOPMOST,work.left+8,work.top+8,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    struct Cleanup{decltype(state) world;RuntimeWindowHostWin32& host;const RuntimeUiClock* clock;~Cleanup(){world.d3d11Presenter.reset();world.frameProbeWin32=nullptr;world.mapFrameProbeWin32=nullptr;world.uiClock=clock;if(host.window()){host.attachSession(0);DestroyWindow(host.window());}releaseRuntimeBackBuffer(world.backBuffer);releaseRuntimeBackBuffer(world.sidebarStaticBuffer);releaseRuntimeBackBuffer(world.radarTerrainBuffer);}} cleanup{state,host,oldClock};
+    RECT work{};
+    require(SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)!=FALSE,"actual desktop work area");
+    require(SetWindowPos(window,HWND_TOPMOST,work.left+std::max(8L,(work.right-work.left-1312)/2),
+        work.top+std::max(8L,(work.bottom-work.top-800)/2),0,0,
+        SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)!=FALSE,"show real frame-contract window");
     require(IsWindowVisible(window)!=FALSE,"actual visible product window");
-    require(mapMainFrameClientVisible(window,true),"initial actual client-point ownership");
+    SetForegroundWindow(window);SetFocus(window);
+    // Let the newly shown window settle before taking the first observation.
+    // Every counted frame still checks actual ownership before and after paint.
+    require(waitForActualClient(host),"initial actual client-point ownership");
     state.repaintRequested=true;InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);
     require(probe.error.empty()&&state.renderStats.rendered,"actual initial map/UI paint: "+probe.error);
     std::string hashError;const auto before=runtimeStandaloneSimulationStateHash(state,hashError);require(before!=0&&hashError.empty(),"complete authority before frame matrix: "+hashError);const int tick=state.tick;
     std::ofstream manifest(output/"frames.tsv");manifest<<"case\ttick\twidth\theight\tcached\tfps\tcompleteColorHash\tauthority\n";
     int cases=0,viewFrames=0;
     const auto paint=[&](const std::string& label,bool dirty,bool expectComplete=true){
-        require(mapMainFrameClientVisible(window,true),label+" native frame boundary/actual client-point ownership before paint");
+        require(mapMainFrameClientVisible(window,true,true),label+" native frame boundary/actual client-point ownership before paint");
         if(behindFixture&&dirty){const auto fixedClient=mapMainFrameClientRect(window);require(fixedClient.has_value(),"fixture client before fixed camera");centerRuntimeCameraOnCell(state,*fixedClient,{80,80});}
         state.repaintRequested=dirty;state.fpsDisplayMeter.reset();state.fpsDisplayMeter.recordPresentedFrame(10);state.fpsDisplayMeter.recordPresentedFrame(10.5);
         probe.got=false;probe.error.clear();InvalidateRect(window,nullptr,FALSE);SendMessageW(window,WM_PAINT,0,0);
         require(probe.got&&probe.success&&probe.error.empty(),label+": "+probe.error);
-        require(mapMainFrameClientVisible(window),label+" actual client-point ownership after paint");
+        require(mapMainFrameClientVisible(window,false,true),label+" actual client-point ownership after paint");
         require(probe.cached==!dirty,label+" cache/dirty");
         require(state.fpsDisplayMeter.hasSample()&&state.fpsDisplayMeter.framesPerSecond()==2,label+" successful submission FPS semantics actual="+std::to_string(state.fpsDisplayMeter.framesPerSecond())+" sampled="+std::to_string(state.fpsDisplayMeter.hasSample())+" visible="+std::to_string(IsWindowVisible(window)!=FALSE));
         if(behindFixture&&expectComplete){const auto pickClient=mapMainFrameClientRect(window);

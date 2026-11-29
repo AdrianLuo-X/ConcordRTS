@@ -165,6 +165,8 @@ struct D3D11FramePresenterWin32::Impl {
     }
     bool capture() noexcept {
         if(!probe||!probe->captureUpload)return true;
+        const bool timeReadback=GetEnvironmentVariableW(L"CONCORD_S44_READBACK_TIMING",nullptr,0)!=0;
+        const auto began=timeReadback?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
         D3D11_TEXTURE2D_DESC d{};back->GetDesc(&d);
         d.Usage=D3D11_USAGE_STAGING;d.BindFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;d.MiscFlags=0;
         ComPtr<ID3D11Texture2D> staging;HRESULT hr=device->CreateTexture2D(&d,nullptr,&staging);
@@ -180,6 +182,14 @@ struct D3D11FramePresenterWin32::Impl {
             ++probe->readbacks;++diagnosticReadbacks;
         }catch(...){ok=false;}
         context->Unmap(staging.Get(),0);
+        if(ok&&timeReadback){
+            const auto elapsed=std::chrono::duration<double,std::milli>(
+                std::chrono::steady_clock::now()-began).count();
+            try{
+                std::clog<<"S44 D3D11 diagnostic readback bytes="<<probe->uploadedPixels.size()
+                    <<" cpuWallMs="<<elapsed<<'\n';
+            }catch(...){}
+        }
         if(!ok)fail("diagnostic-readback-allocation",E_OUTOFMEMORY);
         return ok;
     }

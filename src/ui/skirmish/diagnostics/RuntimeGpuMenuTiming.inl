@@ -24,11 +24,40 @@ int runGpuMenuTiming(const RuntimeConfig& config,const fs::path& output) {
             check(!visit.state.menuGpu->report().softwareDevice,"WARP excluded from hardware timing");
             visit.state.menuGpu->enableTimingOutput();
         }
+        // Settle desktop placement before timing. Keep the original
+        // visibility checks and the full warmup and sampling intervals.
+        const auto timingPoints={POINT{100,100},POINT{640,360},POINT{1180,650}};
+        const auto ownsClient=[&]{
+            for(auto point:timingPoints) {
+                if (!ClientToScreen(visit.handle,&point) || WindowFromPoint(point)!=visit.handle)
+                    return false;
+            }
+            return true;
+        };
+        const auto visibleDeadline=TimingClock::now()+std::chrono::seconds(1);
+        const int left=std::max(0,(GetSystemMetrics(SM_CXSCREEN)-1300)/2);
+        const int top=std::max(0,(GetSystemMetrics(SM_CYSCREEN)-780)/2);
+        const bool positioned=SetWindowPos(visit.handle,HWND_TOPMOST,left,top,0,0,
+            SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)!=FALSE;
+        if(!positioned)std::cerr<<"S40 native timing window placement error="<<GetLastError()<<'\n';
+        do {
+            SetWindowPos(visit.handle,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+            if((GetWindowLongPtrW(visit.handle,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0&&ownsClient())break;
+            Sleep(5);
+        } while(TimingClock::now()<visibleDeadline);
         DWORD process=0;GetWindowThreadProcessId(visit.handle,&process);
         check(process==GetCurrentProcessId()&&IsWindowVisible(visit.handle)&&!IsIconic(visit.handle),"visible owned client");
         check((GetWindowLongPtrW(visit.handle,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0,"topmost timing window");
-        for(POINT point:{POINT{100,100},POINT{640,360},POINT{1180,650}}) {
-            ClientToScreen(visit.handle,&point);check(WindowFromPoint(point)==visit.handle,"actual visible client point belongs to target");
+        for(POINT point:timingPoints) {
+            const bool transformed=ClientToScreen(visit.handle,&point)!=FALSE;
+            const auto hit=transformed?WindowFromPoint(point):nullptr;
+            if(hit!=visit.handle){
+                std::array<wchar_t,128> className{};
+                if(hit)GetClassNameW(hit,className.data(),static_cast<int>(className.size()));
+                std::wcerr<<L"S40 native timing client point "<<point.x<<L','<<point.y
+                    <<L" hit class="<<className.data()<<L'\n';
+            }
+            check(hit==visit.handle,"actual visible client point belongs to target");
         }
         const auto softwareBefore=visit.state.softwareCompositions;
         std::ofstream csv(output/(name+".csv"));

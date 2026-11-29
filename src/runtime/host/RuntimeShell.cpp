@@ -17689,7 +17689,8 @@ bool drawRuntimeIndexedImage(
     bool dimDisabledColors = false,
     int sourceAlpha = runtimeIndexedOpaqueAlpha,
     bool paletteZeroIsColor = false,
-    bool useMagentaChroma = false
+    bool useMagentaChroma = false,
+    bool orderedHalfBlend = false
 ) {
     if (image.width <= 0
         || image.height <= 0
@@ -17754,6 +17755,31 @@ bool drawRuntimeIndexedImage(
         );
         startX = rect.left + ((availableWidth - drawWidth) / 2);
         startY = rect.top + ((availableHeight - drawHeight) / 2);
+    }
+
+    if (orderedHalfBlend && sourceAlpha == runtimeTransLucent50Alpha && targetPixels == nullptr) {
+        auto* native = concord::ui::win32::MapNativeOverlayWin32::current();
+        if (native && native->dc() == dc) {
+            auto clip = rect;
+            const int clipKind = GetClipBox(dc, &clip);
+            if (clipKind == NULLREGION) return true;
+            if (clipKind != SIMPLEREGION || GetMapMode(dc) != MM_TEXT) {
+                native->reject("native-indexed-half-blend-clip");
+                return false;
+            }
+            std::array<std::uint32_t,256> colors;
+            colors.fill(concord::ui::win32::MapNativeOverlayWin32::transparentHalfColor);
+            const auto half = [sourceAlpha](unsigned char channel) {
+                return static_cast<std::uint32_t>(runtimeBlendIndexedChannel(channel,0,sourceAlpha));
+            };
+            for (std::size_t index=0; index < std::min(colors.size(),palette.size()); ++index) {
+                if (preserveTransparency && (index == 0 || (useMagentaChroma && isMagentaChroma(static_cast<unsigned char>(index))))) continue;
+                const auto color = index != 0 || paletteZeroIsColor ? displayColor(palette[index]) : RuntimePaletteColor{0,0,0};
+                colors[index] = half(color.b) | (half(color.g) << 8U) | (half(color.r) << 16U);
+            }
+            return native->emitIndexedHalfBlend({startX,startY,startX+drawWidth,startY+drawHeight},
+                {clip.left,clip.top,clip.right,clip.bottom},{image.width,image.height},image.pixels,colors);
+        }
     }
 
     if (targetPixels != nullptr && targetWidth > 0 && targetHeight > 0) {
@@ -18096,7 +18122,8 @@ bool drawRuntimeUiShpFrameCanvasTransparent(
     const std::string& paletteId,
     const RECT& canvasRect,
     bool enabled,
-    int sourceAlpha = runtimeIndexedOpaqueAlpha
+    int sourceAlpha = runtimeIndexedOpaqueAlpha,
+    bool orderedHalfBlend = false
 ) {
     RuntimeUiShpCacheEntry* image =
         loadRuntimeUiShpFrame(state, subdirectory, imageId, frameIndex);
@@ -18129,7 +18156,8 @@ bool drawRuntimeUiShpFrameCanvasTransparent(
         false,
         sourceAlpha,
         image->pcxFallback,
-        image->pcxFallback
+        image->pcxFallback,
+        orderedHalfBlend
     );
 }
 
@@ -18882,7 +18910,8 @@ bool drawRuntimeBuildProgressClockOverlay(
         "sidebar",
         iconRect,
         true,
-        runtimeTransLucent50Alpha
+        runtimeTransLucent50Alpha,
+        true
     );
 }
 

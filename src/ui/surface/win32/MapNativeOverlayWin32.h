@@ -4,13 +4,14 @@
 #include "ui/skirmish/win32/RuntimeSkirmishBackBufferWin32.h"
 #include <array>
 #include <memory>
+#include <span>
 namespace concord::ui::win32 {
 struct MapNativeOverlayReport {
     std::uint64_t emfBytes=0,scratchBytes=0,lookupBytes=0,nativePixels=0;
     std::uint32_t segments=0,lookupGroups=0;
     double compileMs=0;
     bool cacheHit=false;
-    std::uint64_t indexedDraws=0,visionEffects=0,shifts=0;
+    std::uint64_t indexedDraws=0,visionEffects=0,shifts=0,indexedHalfBlendDraws=0;
     std::array<char,128> failure{};
 };
 struct MapNativeOverlayProbe {
@@ -21,6 +22,7 @@ public:
     static constexpr std::size_t maxEmfBytes=16U*1024U*1024U;
     static constexpr std::size_t maxScratchBytes=128U*1024U*1024U;
     static constexpr std::size_t maxLookupGroups=16384;
+    static constexpr std::uint32_t transparentHalfColor=UINT32_MAX;
     explicit MapNativeOverlayWin32(MapNativeOverlayProbe* = nullptr) noexcept;
     ~MapNativeOverlayWin32();
     MapNativeOverlayWin32(const MapNativeOverlayWin32&)=delete;
@@ -29,6 +31,10 @@ public:
     // this capture. Resource bytes and operations are owned before finish ends.
     HDC begin(HDC reference,int width,int height,concord::render::MapDrawList&,const std::uint32_t* targetPixels=nullptr) noexcept;
     bool emit(concord::render::MapDrawCommand) noexcept;
+    // Colors contain the truncated source half in BGRA order, or transparentHalfColor.
+    bool emitIndexedHalfBlend(RuntimeInputPixelRect destination, RuntimeInputPixelRect clip,
+        RuntimeInputPixelSize source, std::span<const unsigned char> indices,
+        const std::array<std::uint32_t,256>& halfColors) noexcept;
     bool finish() noexcept;
     void cancel() noexcept;
     void release() noexcept;
