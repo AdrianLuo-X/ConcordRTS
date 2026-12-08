@@ -26,7 +26,7 @@ public:
     bool read(const fs::path& path, MenuImage& output) const override {
     output = {};
     if (!regularFile(path)) return false;
-    const std::wstring& wide = path.native();
+    const std::wstring wide = path.wstring();
     HBITMAP bitmap = static_cast<HBITMAP>(LoadImageW(
         nullptr, wide.c_str(), IMAGE_BITMAP, 0, 0,
         LR_LOADFROMFILE | LR_CREATEDIBSECTION

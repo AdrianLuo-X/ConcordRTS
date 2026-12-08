@@ -176,8 +176,8 @@ bool runRuntimeMainFrameContract(RuntimeWindowState& state,std::string& error)tr
     struct Cleanup{decltype(state) world;RuntimeWindowHostWin32& host;const RuntimeUiClock* clock;~Cleanup(){world.d3d11Presenter.reset();world.frameProbeWin32=nullptr;world.mapFrameProbeWin32=nullptr;world.uiClock=clock;if(host.window()){host.attachSession(0);DestroyWindow(host.window());}releaseRuntimeBackBuffer(world.backBuffer);releaseRuntimeBackBuffer(world.sidebarStaticBuffer);releaseRuntimeBackBuffer(world.radarTerrainBuffer);}} cleanup{state,host,oldClock};
     RECT work{};
     require(SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)!=FALSE,"actual desktop work area");
-    require(SetWindowPos(window,HWND_TOPMOST,work.left+std::max(8L,(work.right-work.left-1312)/2),
-        work.top+std::max(8L,(work.bottom-work.top-800)/2),0,0,
+    require(SetWindowPos(window,HWND_TOPMOST,work.left+std::max(LONG{8},(work.right-work.left-1312)/2),
+        work.top+std::max(LONG{8},(work.bottom-work.top-800)/2),0,0,
         SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)!=FALSE,"show real frame-contract window");
     require(IsWindowVisible(window)!=FALSE,"actual visible product window");
     SetForegroundWindow(window);SetFocus(window);

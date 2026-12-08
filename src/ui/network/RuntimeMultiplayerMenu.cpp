@@ -28,7 +28,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 #define NOMINMAX
 #include "runtime/window/win32/RuntimeWindowParentWin32.h"
 #include "ui/skirmish/RuntimeSkirmishMenu.h"
@@ -942,7 +942,7 @@ bool projectRuntimeMultiplayerResumeSelection(const RuntimeConfig& config,
     projection = std::move(candidate);errorMessage.clear();return true;
 }
 
-#if defined(_WIN32) && !defined(RUNTIME_MULTIPLAYER_MENU_PURE_HELPERS_ONLY)
+#if (defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)) && !defined(RUNTIME_MULTIPLAYER_MENU_PURE_HELPERS_ONLY)
 bool selectRuntimeMultiplayerResumeSave(const RuntimeConfig& config,
     const RuntimeMultiplayerCompatibility& compatibility, std::string playerName,
     std::string peerId, RuntimeWindowId owner, RuntimeMultiplayerResumeSave& save,
@@ -1803,8 +1803,8 @@ HWND createMultiplayerMenuWindow(
     if (hosted) {
         RECT client{};
         GetClientRect(state.hostWindow, &client);
-        width = std::max(1L, client.right - client.left);
-        height = std::max(1L, client.bottom - client.top);
+        width = std::max(LONG{1}, client.right - client.left);
+        height = std::max(LONG{1}, client.bottom - client.top);
         x = 0;
         y = 0;
     }
@@ -1844,7 +1844,7 @@ RuntimeMultiplayerMenuResult runRuntimeMultiplayerMenu(
     RuntimeWindowId hostWindow
 ) {
     if (network == RuntimeMultiplayerMenuNetwork::Internet) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
         const auto internetParent = resolveRuntimeWindowParentWin32(hostWindow);
         if (!internetParent.supported) {
             RuntimeMultiplayerMenuResult rejected;
@@ -1856,7 +1856,7 @@ RuntimeMultiplayerMenuResult runRuntimeMultiplayerMenu(
         return runRuntimeInternetMultiplayerMenu(baseConfig, hostWindow);
 #endif
     }
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(CONCORD_WIN32_COMPAT)
     RuntimeMultiplayerMenuResult unavailable;
     (void)baseConfig;
     (void)hostWindow;
@@ -1923,7 +1923,7 @@ int runRuntimeMultiplayerMenuUiSmoke(
     return result.error.empty() ? 0 : 1;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 int runRuntimeMultiplayerResumeMenuWindowSmoke(const std::string& outputPath) {
     RuntimeMultiplayerMenuUiState state;
     std::string error;
@@ -1941,6 +1941,6 @@ int runRuntimeMultiplayerResumeMenuWindowSmoke(const std::string& outputPath) {
 #endif
 #endif
 
-#if defined(_WIN32) && !defined(RUNTIME_MULTIPLAYER_MENU_PURE_HELPERS_ONLY)
+#if (defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)) && !defined(RUNTIME_MULTIPLAYER_MENU_PURE_HELPERS_ONLY)
 #include "ui/network/diagnostics/RuntimeLanMenuHostLifecycleSmoke.inl"
 #endif

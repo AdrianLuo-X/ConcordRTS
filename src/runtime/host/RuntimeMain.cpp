@@ -13,19 +13,21 @@
 #include <charconv>
 #include <string>
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 #include <cstdio>
 #include <cstdlib>
+#ifdef _WIN32
 #include <io.h>
+#endif
 #include <windows.h>
 #include "runtime/window/win32/RuntimeStartupRecoveryPromptWin32.h"
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 int runRuntimeLanMenuHostLifecycleSmoke(const RuntimeConfig&, const std::string&);
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 int runRuntimeInternetMenuHostLifecycleSmoke(const RuntimeConfig&, const std::string&);
 #endif
 
@@ -722,7 +724,7 @@ int runRuntimeWindowWithMultiplayerFailureRecovery(
             || !multiplayerFailure.has_value()) {
             return result;
         }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
         const std::string message =
             formatRuntimeMultiplayerVisibleFailureMessage(
                 *multiplayerFailure
@@ -797,13 +799,13 @@ int runRuntimeApplication(int argc, char** argv) {
     }
 
     if (!commandLine.mainMenuUiSmokeOutput.empty()) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
         if (const char* only = std::getenv("CONCORD_INTERNET_MENU_HOST_LIFECYCLE_ONLY")) {
             if (std::string(only) != "1") { std::cerr << "Internet host lifecycle ONLY must be1\n"; return 1; }
             return runRuntimeInternetMenuHostLifecycleSmoke(config, commandLine.mainMenuUiSmokeOutput);
         }
 #endif
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
         if (const char* only = std::getenv("CONCORD_LAN_MENU_HOST_LIFECYCLE_ONLY")) {
             if (std::string(only) != "1") { std::cerr << "LAN host lifecycle ONLY must be1\n"; return 1; }
             return runRuntimeLanMenuHostLifecycleSmoke(config, commandLine.mainMenuUiSmokeOutput);

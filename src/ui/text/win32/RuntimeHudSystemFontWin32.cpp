@@ -1,8 +1,8 @@
 #include "ui/text/win32/RuntimeHudSystemFontWin32.h"
+#include "core/text/RuntimeWideUtf16.h"
 #include <string>
 
 namespace concord::ui {
-static_assert(sizeof(wchar_t) == sizeof(char16_t));
 void HudSystemFontWin32::initialize(HudSystemFontRole role) {
     reset();
     switch (role) {
@@ -34,8 +34,9 @@ std::int32_t HudSystemFontWin32::drawText(HDC dc, const HudSystemTextRequest& re
         return drawText(dc,HudSystemWideTextRequest{nullptr,request.count,request.rect,request.format});
     const std::u16string_view units = request.count < 0
         ? std::u16string_view(request.text) : std::u16string_view(request.text,static_cast<std::size_t>(request.count));
-    const std::wstring text(units.begin(),units.end());
-    return drawText(dc,HudSystemWideTextRequest{text.c_str(),request.count,request.rect,request.format});
+    const std::wstring text=concord::text::wideFromUtf16(units);
+    const std::int32_t count=request.count<0?-1:static_cast<std::int32_t>(text.size());
+    return drawText(dc,HudSystemWideTextRequest{text.c_str(),count,request.rect,request.format});
 }
 bool HudSystemFontWin32::textOut(HDC dc, std::int32_t x, std::int32_t y, std::wstring_view text) const {
     return TextOutW(dc,x,y,text.data(),static_cast<int>(text.size())) != FALSE;
