@@ -284,6 +284,7 @@
     ]
   },
   "rootCmakeIncludes": [
+    "cmake/Win32Compat.cmake",
     "cmake/RuntimeSmokeTargets.cmake",
     "cmake/GameTargets.cmake",
     "cmake/DevelopmentTargets.cmake",
@@ -46873,6 +46874,28 @@
       "evidence": "docs/development/refactoring/steps/S42.md; G010/20261029-r1-6f2c native-suite-r2, production recovery-r2 and structure-direct-r3 exact source review"
     },
     {
+      "rule": "platform-edge",
+      "path": "src/runtime/presentation/win32/D3D11FramePresenterUnavailable.cpp",
+      "detail": "src/runtime/presentation/win32/D3D11FramePresenterWin32.h",
+      "maxOccurrences": 1,
+      "reason": "macOS product build: the Direct3D 11 presenter seam declines on a platform without Direct3D 11, so the existing software FramePresenterWin32 path presents every frame. Compiled only through the Win32 compatibility layer; no native type leaves the private presentation boundary.",
+      "owner_step": "P11",
+      "follow_up": "Replace with a native Metal presenter behind the same seam; the Windows D3D11 backend and its budgets are unchanged.",
+      "status": "backend-private",
+      "evidence": "P11/macos-port/20261208: macOS arm64 product build, main menu, skirmish lobby/map selection and in-game smoke; structure diff limited to these two facts"
+    },
+    {
+      "rule": "platform-type",
+      "path": "src/runtime/presentation/win32/D3D11FramePresenterUnavailable.cpp",
+      "detail": "HWND",
+      "maxOccurrences": 1,
+      "reason": "macOS product build: the Direct3D 11 presenter seam declines on a platform without Direct3D 11, so the existing software FramePresenterWin32 path presents every frame. Compiled only through the Win32 compatibility layer; no native type leaves the private presentation boundary.",
+      "owner_step": "P11",
+      "follow_up": "Replace with a native Metal presenter behind the same seam; the Windows D3D11 backend and its budgets are unchanged.",
+      "status": "backend-private",
+      "evidence": "P11/macos-port/20261208: macOS arm64 product build, main menu, skirmish lobby/map selection and in-game smoke; structure diff limited to these two facts"
+    },
+    {
       "rule": "platform-type",
       "path": "src/runtime/presentation/win32/D3D11ResourceLifetimeWin32.inl",
       "detail": "HRESULT",
@@ -59084,6 +59107,13 @@
       },
       "originalExistingBudgetsIncreased": 0,
       "evidence": "Local validation report; not included in the source distribution."
+    },
+    {
+      "batch": "P11/macos-port",
+      "date": "2026-12-08",
+      "change": "Add the macOS product build. cmake/Win32Compat.cmake (first root include, Apple product profile only) builds the in-tree platform/win32compat layer on SDL3 so the existing Win32 leaves compile unchanged; CONCORD_WIN32_API replaces WIN32 in leaf selection. Two exact facts cover the Direct3D 11 presenter decline stub; no existing budget changes.",
+      "originalExistingBudgetsIncreased": 0,
+      "evidence": "P11/macos-port/20261208: portable-core structure scan on macOS, before/after finding diff = the two new exceptions only"
     }
   ]
 }

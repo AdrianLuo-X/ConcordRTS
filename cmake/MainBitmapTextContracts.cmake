@@ -15,7 +15,7 @@ if(CONCORD_MSVC_ABI)
     set_property(TARGET concord_main_bitmap_text_contract PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
 
-if(WIN32)
+if(CONCORD_WIN32_API)
  add_executable(concord_main_bitmap_text_native_contract tests/ui/main_bitmap_text/MainBitmapTextNativeContract.cpp)
  target_include_directories(concord_main_bitmap_text_native_contract PRIVATE src)
  target_compile_features(concord_main_bitmap_text_native_contract PRIVATE cxx_std_20)

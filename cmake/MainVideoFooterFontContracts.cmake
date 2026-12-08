@@ -8,7 +8,7 @@ target_compile_definitions(concord_main_video_footer_font_value_contract PRIVATE
 if(CONCORD_MSVC_ABI)
  set_property(TARGET concord_main_video_footer_font_value_contract PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
-if(WIN32)
+if(CONCORD_WIN32_API)
  concord_add_profiled_leaf(concord_main_video_footer_font_win32 src/ui/text/win32/RuntimeMainVideoFooterFontWin32.cpp concord_runtime Runtime)
  concord_add_profiled_leaf(concord_main_video_footer_font_win32_contract_leaf src/ui/text/win32/RuntimeMainVideoFooterFontWin32.cpp concord_runtime_match_score_contract Contract)
  target_link_libraries(concord_runtime PRIVATE concord_main_video_footer_font_win32)

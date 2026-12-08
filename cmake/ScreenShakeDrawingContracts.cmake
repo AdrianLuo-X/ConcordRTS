@@ -1,6 +1,6 @@
 # W02004 reuse existing actual standard map ABI test and original shake fixtures.
 include_guard(GLOBAL)
-if(WIN32)
+if(CONCORD_WIN32_API)
  concord_add_profiled_leaf(concord_screen_shake_drawing_runtime_probe tools/diagnostics/p12/native/ScreenShakeDrawingWin32CompileProbe.cpp concord_runtime Runtime)
  concord_add_profiled_leaf(concord_screen_shake_drawing_contract_probe tools/diagnostics/p12/native/ScreenShakeDrawingWin32CompileProbe.cpp concord_runtime_match_score_contract Contract)
  if(CONCORD_MSVC_ABI)

@@ -14,7 +14,7 @@ target_compile_definitions(concord_result_bitmap_text_value_contract PRIVATE "$<
 if(CONCORD_MSVC_ABI)
  set_property(TARGET concord_result_bitmap_text_value_contract PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
-if(WIN32)
+if(CONCORD_WIN32_API)
  concord_add_profiled_leaf(concord_result_bitmap_text_win32 src/ui/results/win32/RuntimeResultBitmapTextWin32.cpp concord_runtime Runtime)
  concord_add_profiled_leaf(concord_result_bitmap_text_win32_contract_leaf src/ui/results/win32/RuntimeResultBitmapTextWin32.cpp concord_runtime_match_score_contract Contract)
  # The original Runtime owner already supplies its GDI/user32 slots.

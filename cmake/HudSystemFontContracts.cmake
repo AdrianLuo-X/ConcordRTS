@@ -2,7 +2,7 @@
 include_guard(GLOBAL)
 concord_add_profiled_leaf(concord_hud_system_font_standard_runtime_probe tools/diagnostics/p12/native/HudSystemFontStandardProbe.cpp concord_runtime Runtime)
 concord_add_profiled_leaf(concord_hud_system_font_standard_contract_probe tools/diagnostics/p12/native/HudSystemFontStandardProbe.cpp concord_runtime_match_score_contract Contract)
-if(WIN32)
+if(CONCORD_WIN32_API)
  concord_add_profiled_leaf(concord_hud_system_font_win32 src/ui/text/win32/RuntimeHudSystemFontWin32.cpp concord_runtime Runtime)
  concord_add_profiled_leaf(concord_hud_system_font_win32_contract_leaf src/ui/text/win32/RuntimeHudSystemFontWin32.cpp concord_runtime_match_score_contract Contract)
  target_link_libraries(concord_runtime PRIVATE concord_hud_system_font_win32)

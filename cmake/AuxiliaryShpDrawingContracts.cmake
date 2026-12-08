@@ -9,7 +9,7 @@ if(CONCORD_MSVC_ABI)
  set_property(TARGET concord_auxiliary_shp_drawing_value_contract PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
 
-if(WIN32)
+if(CONCORD_WIN32_API)
  concord_add_profiled_leaf(concord_auxiliary_shp_drawing_runtime_probe tools/diagnostics/p12/native/AuxiliaryShpDrawingWin32CompileProbe.cpp concord_runtime Runtime)
  concord_add_profiled_leaf(concord_auxiliary_shp_drawing_contract_probe tools/diagnostics/p12/native/AuxiliaryShpDrawingWin32CompileProbe.cpp concord_runtime_match_score_contract Contract)
 endif()

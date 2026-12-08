@@ -1,6 +1,6 @@
 # W01804/W01903: preserve Main's compatibility policy over the original owner.
 include_guard(GLOBAL)
-if(NOT WIN32)
+if(NOT CONCORD_WIN32_API)
  return()
 endif()
 add_executable(concord_main_menu_surface_native_contract tests/infrastructure/main_menu_surface/MainMenuBackBufferContract.cpp)

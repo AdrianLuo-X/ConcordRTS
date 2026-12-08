@@ -1,6 +1,6 @@
 # W01805/W01904: preserve Campaign's compatibility policy over the original owner.
 include_guard(GLOBAL)
-if(NOT WIN32)
+if(NOT CONCORD_WIN32_API)
  return()
 endif()
 add_executable(concord_campaign_menu_surface_native_contract tests/infrastructure/campaign_menu_surface/CampaignDeviceBitmapContract.cpp)
