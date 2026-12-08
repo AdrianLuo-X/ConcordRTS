@@ -10,11 +10,19 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 源码包含遭遇战、AI、战役、局域网与互联网联机、观战、存档与联机恢复，以及规则分析、地图解析、资源读取和导出工具。遭遇战菜单可选择 Win32 或可选的 SDL3 软件窗口；Win32 大厅和选图页另可显式启用 GPU 绘制，开始战局后使用 Win32 游戏窗口。主战局默认使用软件绘制与呈现，也可显式选择 D3D11 完整帧呈现或地图 GPU 绘制。地图 GPU 路径覆盖地形、物体材质、阴影、光照与迷雾显示；资源解码、几何、地形查询、视野和模拟仍由 CPU 的原实现负责。硬件与 WARP 分别选择，`auto` 当前使用软件；地图命令索引准备可选工作线程，默认仍为同步参考算法。
 
-另提供独立核心构建，复用游戏中的实际生产模拟、命令、保存和恢复实现，无需创建窗口、图形、音频或视频设备。已在 Windows Clang 和 Ubuntu 24.04.5 x86_64／Clang 18.1.3 上运行所选核心，并对照推进和恢复结果。Linux 的 POSIX 文件、UDP／TCP 和系统随机源已完成所选原生检查；完整 Linux／macOS 游戏及其窗口、音视频和 GPU 后端尚未构建运行，Linux TLS 的 Schannel 实现明确不支持。
+另提供独立核心构建，复用游戏中的实际生产模拟、命令、保存和恢复实现，无需创建窗口、图形、音频或视频设备。已在 Windows Clang 和 Ubuntu 24.04.5 x86_64／Clang 18.1.3 上运行所选核心，并对照推进和恢复结果。Linux 的 POSIX 文件、UDP／TCP 和系统随机源已完成所选原生检查；完整 Linux 游戏及其窗口、音视频和 GPU 后端尚未构建运行，Linux TLS 的 Schannel 实现明确不支持。完整游戏可在 macOS（Apple 芯片）上原生构建运行，见 [macOS 产品构建](#macos-产品构建)。
 
 项目仍在持续开发，不保证原版所有细节、全部战役或任意第三方 MOD 均已完整兼容。
 
 ## 更新记录
+
+### 2026-12-08 · macOS 原生构建
+
+- 新增 macOS（Apple 芯片，macOS 12 起）完整产品构建。`platform/win32compat` 以 SDL3 和 SDL3_ttf 实现游戏使用的 Win32 子集：窗口与消息循环、键鼠输入、标准控件、GDI 软件光栅与文字、MCI／waveOut 音频和内存映射文件。既有 Win32 实现源码按原样编译，`#ifdef _WIN32` 分支仍走工程自己的 POSIX 实现。
+- CMake 新增 `CONCORD_WIN32_API`，在 Windows 与 macOS 产品构建中为真，取代选择 Win32 实现源码处的 `WIN32` 条件；MSVC 编译选项和 Windows 系统库链接保持原条件。macOS 上 D3D11 呈现器声明不可用，主战局沿用默认软件绘制与呈现；世界音效使用新增的 SDL3 实现。
+- 修正非 Windows 平台的几处假设：`wchar_t` 宽度改为显式 UTF-16 转换，`LONG` 字面量改为 `LONG{N}`，菜单资源监视在 macOS 使用 FSEvents，地图浮点解析在旧版 macOS 上改用 C 区域的 `strtod_l`，系统随机源使用 `arc4random_buf`。
+- 新增 [tools/macos](tools/macos)：从使用者自己的 RA2/YR 安装生成 `mix_exports` 与 `GameMD` 目录，以及打包私人使用的 `.app`。
+- 在 macOS 26 arm64 / AppleClang 21 上验证主菜单、战役菜单、遭遇战大厅与选图、进入战局和 60 FPS 游玩；独立核心 10 项测试通过；结构检查与上游比较仅新增 D3D11 不可用桩的 2 条精确例外。Windows 构建未在本次重新运行。Bink 视频与 Internet TLS 在 macOS 上尚不可用。
 
 ### 2026-11-29
 
@@ -302,7 +310,10 @@ ConcordRTS/
 │   ├── benchmarks/                 移动、规模与重复性能采样工具
 │   ├── diagnostics/                独立设备能力与计时诊断
 │   ├── playability/                可玩性检查与结果比较工具
-│   └── legacy/                     历史源码集成与迁移工具
+│   ├── legacy/                     历史源码集成与迁移工具
+│   └── macos/                      macOS 资源准备与私人 .app 打包
+├── platform/
+│   └── win32compat/                macOS 产品构建的 Win32 子集兼容层（SDL3）
 ├── samples/                        精简规则、地图与网络配置示例
 │   ├── mod-extensions/             MOD 扩展示例
 │   └── screen-shake/               屏幕震动示例
@@ -312,6 +323,7 @@ ConcordRTS/
 │   ├── PathGoalCandidateTaskContracts.cmake  候选任务库与测试接入
 │   ├── SoftwareFrameContracts.cmake  完整软件帧与呈现适配接入
 │   ├── D3D11FramePresenter.cmake   私有 D3D11、离线着色器与原生合同
+│   ├── Win32Compat.cmake           macOS 产品构建的兼容层与系统库映射
 │   ├── Sdl3Window.cmake             可选 SDL3 软件窗口接入，默认关闭
 │   ├── RunSecondWindowNative.cmake  真实菜单窗口合同执行入口
 │   ├── dependencies/               第三方依赖的工具链配置
@@ -480,6 +492,31 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 参考入口发现已有 Visual Studio 2022/2026 系列的 C++ 工具或 Build Tools，使用匹配的 Visual Studio 生成器和独立 Win32 助手子构建。CMake 版本须支持所选生成器；MSVC 和 Clang 的缓存与产物分开保存。
 
 只需配置特定测试目录时，可使用 [Configure-WindowsClang.ps1](tools/toolchain/Configure-WindowsClang.ps1)；工具链声明见 [windows-clang-cl.cmake](cmake/toolchains/windows-clang-cl.cmake)。配置入口同样要求明确组件路径和版本。
+
+### macOS 产品构建
+
+macOS 产品构建面向 Apple 芯片与 macOS 12 或更新版本，使用 Xcode Command Line Tools 的 AppleClang、CMake 3.20 或更新版本、Ninja，以及 SDL3 3.4 与 SDL3_ttf 3.2。依赖可用 Homebrew 安装，也可自行从源码构建静态库并通过 `CMAKE_PREFIX_PATH` 指定；后者生成的程序只依赖系统库，便于拷贝到其他 Mac。
+
+```sh
+brew install cmake ninja sdl3 sdl3_ttf
+cmake -S . -B build/macos-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+cmake --build build/macos-release --target concord_runtime
+```
+
+[Win32Compat.cmake](cmake/Win32Compat.cmake) 仅在 Apple 产品构建中由根配置包含。它编译 [platform/win32compat](platform/win32compat)，把 `user32`、`gdi32`、`winmm` 等库名映射到兼容层，其余 Windows 系统库映射为空目标。兼容层不定义 `_WIN32`；源码中以 `defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)` 选择 Win32 实现。独立核心构建不受影响。
+
+准备资源时，[prepare-data.sh](tools/macos/prepare-data.sh) 从自己的 RA2/YR 安装目录导出所需 MIX 条目并建立 `RedAlert2/GameMD` 目录，约需 1 GB 空间：
+
+```sh
+tools/macos/prepare-data.sh "/path/to/Yuri's Revenge" ~/ConcordData
+build/macos-release/concord_runtime --resource-root ~/ConcordData/RedAlert2 \
+  --local-data-root ~/ConcordData/local_data
+```
+
+MIX 只保存文件名校验值，导出工具从引擎源码和已导出的 INI 收集候选名称，无名称的条目会被跳过。[package-app.sh](tools/macos/package-app.sh) 可把程序和上述数据打包为私人使用的 `.app` 与 zip；包内含原版游戏数据，请勿公开传播。
+
+macOS 版中，Command 键等同 Ctrl。Bink 视频跳过，D3D11 和地图 GPU 选项不可用，Internet 联机的 TLS 尚未实现。
 
 ## 准备本地资源并运行
 
