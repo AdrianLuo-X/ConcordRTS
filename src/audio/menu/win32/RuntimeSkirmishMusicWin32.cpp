@@ -1,5 +1,5 @@
 #include "audio/menu/win32/RuntimeSkirmishMusicWin32.h"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif

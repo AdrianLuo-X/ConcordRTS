@@ -1,7 +1,7 @@
 #include "ui/text/win32/RuntimeMatchResultSystemFontWin32.h"
+#include "core/text/RuntimeWideUtf16.h"
 #include <string>
 namespace concord::ui {
-static_assert(sizeof(wchar_t)==sizeof(char16_t));
 void MatchResultSystemFontWin32::initialize(std::int32_t pixelHeight) {
  font_=CreateFontW(pixelHeight,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
   OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,NONANTIALIASED_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Microsoft YaHei UI");
@@ -19,7 +19,7 @@ void MatchResultSystemFontWin32::draw(HDC dc,const MatchResultSystemWideTextRequ
  SelectObject(dc,old);
 }
 void MatchResultSystemFontWin32::draw(HDC dc,const MatchResultSystemTextRequest& request) const {
- const std::wstring text(request.text.begin(),request.text.end());
+ const std::wstring text=concord::text::wideFromUtf16(std::u16string_view(request.text.data(),request.text.size()));
  draw(dc,MatchResultSystemWideTextRequest::fromPacked(text,request.rect,request.format,request.packedColor()));
 }
 }

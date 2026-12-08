@@ -1,3 +1,7 @@
+#if defined(__APPLE__)
+#include <xlocale.h>
+#include <cctype>
+#endif
 #include "assets/codecs/RuntimePackedByteOrder.h"
 #include "data/maps/MapLzoPayload.h"
 #include "data/maps/MapLightingLoader.h"
@@ -169,10 +173,20 @@ double readDoubleField(
     double parsed = defaultValue;
     const char* begin = value.data();
     const char* end = value.data() + value.size();
+#if defined(__APPLE__)
+    // libc++ only ships floating-point from_chars from macOS 26; parse with
+    // the C locale so older macOS releases behave identically.
+    static const locale_t cLocale = newlocale(LC_ALL_MASK, "C", nullptr);
+    char* parsedEnd = nullptr;
+    const bool plainStart = begin != end && *begin != '+' && !std::isspace(static_cast<unsigned char>(*begin));
+    parsed = plainStart ? strtod_l(value.c_str(), &parsedEnd, cLocale) : defaultValue;
+    const bool parseFailed = !plainStart || parsedEnd != end;
+#else
     const std::from_chars_result result =
         std::from_chars(begin, end, parsed, std::chars_format::general);
-    if (result.ec != std::errc()
-        || result.ptr != end
+    const bool parseFailed = result.ec != std::errc() || result.ptr != end;
+#endif
+    if (parseFailed
         || !std::isfinite(parsed)) {
         warnings.push_back(
             "Map field [" + sectionName + "] " + key

@@ -1,6 +1,6 @@
 # W01601 actual original/native BMP reader qualification.
 include_guard(GLOBAL)
-if(WIN32)
+if(CONCORD_WIN32_API)
  add_executable(concord_main_bmp_native_contract tests/assets/menu_bmp/MainBmpNativeContract.cpp)
  target_include_directories(concord_main_bmp_native_contract PRIVATE src)
  target_compile_features(concord_main_bmp_native_contract PRIVATE cxx_std_20)

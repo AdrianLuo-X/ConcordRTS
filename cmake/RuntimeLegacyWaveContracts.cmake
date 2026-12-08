@@ -2,7 +2,7 @@
 include_guard(GLOBAL)
 concord_add_profiled_leaf(concord_legacy_wave_unsupported src/audio/backend/RuntimeUnsupportedLegacyWaveDevice.cpp concord_runtime Runtime)
 concord_add_profiled_leaf(concord_legacy_wave_unsupported_contract src/audio/backend/RuntimeUnsupportedLegacyWaveDevice.cpp concord_runtime_match_score_contract Contract)
-if(WIN32 AND NOT CONCORD_PORTABLE_CORE)
+if(CONCORD_WIN32_API)
  concord_add_profiled_leaf(concord_legacy_wave_win32 src/audio/backend/win32/RuntimeLegacyWaveDeviceWin32.cpp concord_runtime Runtime)
  concord_add_profiled_leaf(concord_legacy_wave_win32_contract src/audio/backend/win32/RuntimeLegacyWaveDeviceWin32.cpp concord_runtime_match_score_contract Contract)
  target_link_libraries(concord_legacy_wave_win32 PRIVATE concord_legacy_wave_unsupported)

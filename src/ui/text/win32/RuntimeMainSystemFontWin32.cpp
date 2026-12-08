@@ -1,7 +1,7 @@
 #include "ui/text/win32/RuntimeMainSystemFontWin32.h"
+#include "core/text/RuntimeWideUtf16.h"
 #include <string>
 namespace concord::ui {
-static_assert(sizeof(wchar_t)==sizeof(char16_t));
 void MainSystemFontsWin32::initialize() {
     buttonFont_ = CreateFontW(
         -17, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
@@ -52,7 +52,7 @@ void MainSystemFontsWin32::draw(HDC dc,MainSystemFontRole role,
 }
 void MainSystemFontsWin32::draw(HDC dc,MainSystemFontRole role,
  const MainSystemTextRequest& request) const {
- const std::wstring text(request.text.begin(),request.text.end());
+ const std::wstring text=concord::text::wideFromUtf16(std::u16string_view(request.text.data(),request.text.size()));
  draw(dc,role,MainSystemWideTextRequest{text,request.rect,request.format,request.colors});
 }
 }

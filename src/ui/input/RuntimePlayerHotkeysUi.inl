@@ -26,19 +26,11 @@ std::string runtimePlayerChatUtf8(const std::wstring& text) {
 }
 
 std::u16string runtimeChatTextDraftFromWide(std::wstring_view text) {
-    static_assert(sizeof(wchar_t) == sizeof(char16_t));
-    std::u16string result;
-    result.reserve(text.size());
-    for (wchar_t unit : text) result.push_back(static_cast<char16_t>(unit));
-    return result;
+    return concord::text::utf16FromWide(text);
 }
 
 std::wstring runtimeChatTextDraftToWide(std::u16string_view text) {
-    static_assert(sizeof(wchar_t) == sizeof(char16_t));
-    std::wstring result;
-    result.reserve(text.size());
-    for (char16_t unit : text) result.push_back(static_cast<wchar_t>(unit));
-    return result;
+    return concord::text::wideFromUtf16(text);
 }
 
 class RuntimeChatTextUiHost final : public RuntimeChatTextHost {
@@ -291,7 +283,7 @@ void drawRuntimePlayerHotkeyOverlay(HDC dc, const RECT& client, RuntimeWindowSta
     for (const auto& entry : ui.lines) if (!ui.diplomacyOpen && (entry.untilTick > state.tick || ui.chatOpen)) {
         if (y + 25 > viewport.bottom) break;
         const std::wstring text = (entry.allies ? L"[盟友] " : L"") + widenUtf8(entry.owner + ": " + entry.text);
-        RECT bounds{viewport.left+10,y,std::min(viewport.right-10,viewport.left+850L),y+25}; panel(bounds);
+        RECT bounds{viewport.left+10,y,std::min(viewport.right-10,viewport.left+LONG{850}),y+25}; panel(bounds);
         SetTextColor(dc,RGB(235,240,245)); font.drawText(dc,concord::ui::HudSystemWideTextRequest{text.c_str(),-1,{bounds.left,bounds.top,bounds.right,bounds.bottom},DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX});
         y += 27;
     }
@@ -299,7 +291,7 @@ void drawRuntimePlayerHotkeyOverlay(HDC dc, const RECT& client, RuntimeWindowSta
         const POINT cell = approximateCellFromScreenPoint(state,viewport,state.mouseClientPoint);
         if (pointInRectInclusive(viewport,state.mouseClientPoint)
             && viewport.top + 12 + noticeHeight + 25 <= viewport.bottom)
-            line(std::max(viewport.left+10L,viewport.right-190),viewport.top+12+noticeHeight,
+            line(std::max(viewport.left+LONG{10},viewport.right-190),viewport.top+12+noticeHeight,
                 L"坐标 " + std::to_wstring(cell.x) + L", " + std::to_wstring(cell.y));
     }
     if (ui.chatOpen) {

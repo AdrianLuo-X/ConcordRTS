@@ -1,6 +1,6 @@
 # W019-02 private Win32 DIB/DC owner; one product CPP, S11 ABI variants.
 include_guard(GLOBAL)
-if(NOT WIN32)
+if(NOT CONCORD_WIN32_API)
     return()
 endif()
 concord_add_profiled_leaf(concord_skirmish_back_buffer_win32 src/ui/skirmish/win32/RuntimeSkirmishBackBufferWin32.cpp concord_runtime Runtime)

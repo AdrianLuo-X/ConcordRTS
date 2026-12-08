@@ -1,8 +1,8 @@
 #include "ui/text/win32/RuntimeMainVideoFooterFontWin32.h"
+#include "core/text/RuntimeWideUtf16.h"
 #include <string>
 #include <string_view>
 namespace concord::ui {
-static_assert(sizeof(wchar_t)==sizeof(char16_t));
 void drawMainStockVideoFooter(HDC dc,const MainStockFooterWideTextRequest& request){
  RECT footer{request.rect.left,request.rect.top,request.rect.right,request.rect.bottom};
  SelectObject(dc,GetStockObject(DEFAULT_GUI_FONT));
@@ -13,7 +13,7 @@ void drawMainStockVideoFooter(HDC dc,const MainStockFooterWideTextRequest& reque
 }
 void drawMainStockVideoFooter(HDC dc,const MainStockFooterTextRequest& request){
  const std::u16string_view input=request.nulTerminatedText?request.nulTerminatedText:u"";
- const std::wstring text(input.begin(),input.end());
+ const std::wstring text=concord::text::wideFromUtf16(std::u16string_view(input.data(),input.size()));
  drawMainStockVideoFooter(dc,MainStockFooterWideTextRequest{text.c_str(),request.rect});
 }
 }

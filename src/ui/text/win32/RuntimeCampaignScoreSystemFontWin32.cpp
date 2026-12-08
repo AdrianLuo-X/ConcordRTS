@@ -1,9 +1,9 @@
 #include "ui/text/win32/RuntimeCampaignScoreSystemFontWin32.h"
+#include "core/text/RuntimeWideUtf16.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
 namespace concord::ui {
-static_assert(sizeof(wchar_t)==sizeof(char16_t));
 void CampaignScoreSystemFontsWin32::initialize(CampaignScoreFontPage page,double verticalScale){
  reset();page_=page;initialized_=true;
  const std::array<int,4> sizes=page==CampaignScoreFontPage::Fallback
@@ -45,7 +45,7 @@ void CampaignScoreSystemFontsWin32::draw(HDC dc,const CampaignScoreSystemWideTex
  SelectObject(dc,old);
 }
 void CampaignScoreSystemFontsWin32::draw(HDC dc,const CampaignScoreSystemTextRequest& request)const{
- const std::wstring text(request.text.begin(),request.text.end());
+ const std::wstring text=concord::text::wideFromUtf16(std::u16string_view(request.text.data(),request.text.size()));
  draw(dc,CampaignScoreSystemWideTextRequest::fromPacked(request.role,text,request.rect,request.format,request.packedColor()));
 }
 }

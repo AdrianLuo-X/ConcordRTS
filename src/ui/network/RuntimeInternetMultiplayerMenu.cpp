@@ -1,7 +1,7 @@
 #include "ui/network/private/RuntimeInternetMenuEntropySource.h"
 #include "ui/network/RuntimeInternetMultiplayerMenu.h"
 #include "ui/network/RuntimeInternetMenuSkin.h"
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 #include "ui/network/win32/RuntimeInternetMenuSkinDrawingWin32.h"
 #endif
 #include "network/lobby/RuntimeRoomPassword.h"
@@ -24,7 +24,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 #define NOMINMAX
 #include "ui/network/win32/RuntimeInternetMenuWidgetViewWin32.h"
 #include "runtime/menu/RuntimeInternetMenuController.h"
@@ -796,7 +796,7 @@ bool generateRuntimeInternetMultiplayerMenuEntropy(
     RuntimeInternetMultiplayerMenuEntropy& entropy,
     std::string& errorMessage
 ) {
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(CONCORD_WIN32_COMPAT)
     errorMessage.clear();
     (void)entropy;
     return fail(errorMessage, "Internet menu secure entropy requires Windows BCrypt");
@@ -1445,7 +1445,7 @@ std::vector<std::string> projectRuntimeInternetCommunityNewsRows(
 
 #include "ui/network/RuntimeInternetRankedPresentation.inl"
 
-#if defined(_WIN32) \
+#if (defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)) \
     && !defined(RUNTIME_INTERNET_MULTIPLAYER_MENU_PURE_HELPERS_ONLY)
 #include "runtime/host/RuntimeUiClockWin32.h"
 #include "ui/network/diagnostics/RuntimeInternetMenuClockContract.h"
@@ -2656,8 +2656,8 @@ HWND createInternetMenuWindow(
     if (hosted) {
         RECT client{};
         GetClientRect(state.hostWindow, &client);
-        width = std::max(1L, client.right - client.left);
-        height = std::max(1L, client.bottom - client.top);
+        width = std::max(LONG{1}, client.right - client.left);
+        height = std::max(LONG{1}, client.bottom - client.top);
         x = 0;
         y = 0;
     }
@@ -2696,7 +2696,7 @@ RuntimeMultiplayerMenuResult runRuntimeInternetMultiplayerMenu(
     RuntimeWindowId hostWindow
 ) {
     RuntimeMultiplayerMenuResult unavailable;
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(CONCORD_WIN32_COMPAT)
     (void)baseConfig;
     (void)hostWindow;
     unavailable.error = "Internet multiplayer menu requires Win32";
@@ -2816,7 +2816,7 @@ int runRuntimeInternetMultiplayerMenuSkinWindowSmoke(
     const RuntimeConfig& baseConfig,
     const std::string& outputPath
 ) {
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(CONCORD_WIN32_COMPAT)
     (void)baseConfig;
     (void)outputPath;
     return 1;
@@ -3031,6 +3031,6 @@ int runRuntimeInternetMultiplayerMenuSkinWindowSmoke(
 }
 #endif
 
-#if defined(_WIN32) && !defined(RUNTIME_INTERNET_MULTIPLAYER_MENU_PURE_HELPERS_ONLY)
+#if (defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)) && !defined(RUNTIME_INTERNET_MULTIPLAYER_MENU_PURE_HELPERS_ONLY)
 #include "ui/network/diagnostics/RuntimeInternetMenuHostLifecycleSmoke.inl"
 #endif

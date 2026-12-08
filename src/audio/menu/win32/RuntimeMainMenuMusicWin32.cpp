@@ -1,5 +1,5 @@
 #include "audio/menu/win32/RuntimeMainMenuMusicWin32.h"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -29,7 +29,7 @@ public:
         const auto attempt = std::make_shared<MainMusicLease>();
         // Original Main order: preclose, path.native(), open without shareable.
         (void)send_(L"close concord_runtime_intro", nullptr, 0);
-        const std::wstring command = L"open \"" + path.native()
+        const std::wstring command = L"open \"" + path.wstring()
             + L"\" type waveaudio alias concord_runtime_intro";
         const auto error = send_(command.c_str(), nullptr, 0);
         slot_->owner.reset(); lease_.reset(); owns_ = false;

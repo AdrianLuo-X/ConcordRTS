@@ -1,7 +1,7 @@
 #include "ui/text/win32/RuntimeCampaignSystemFontWin32.h"
+#include "core/text/RuntimeWideUtf16.h"
 #include <string>
 namespace concord::ui {
-static_assert(sizeof(wchar_t)==sizeof(char16_t));
 void CampaignSystemFontsWin32::initialize() {
     body_ = CreateFontW(-16, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
@@ -44,12 +44,12 @@ RuntimeInputPixelRect CampaignSystemFontsWin32::measure(HDC dc,CampaignSystemFon
 }
 void CampaignSystemFontsWin32::draw(HDC dc,CampaignSystemFontRole role,
  const CampaignSystemTextRequest& request) const {
- const std::wstring text(request.text.begin(),request.text.end());
+ const std::wstring text=concord::text::wideFromUtf16(std::u16string_view(request.text.data(),request.text.size()));
  draw(dc,role,CampaignSystemWideTextRequest{text,request.rect,request.format,request.color});
 }
 RuntimeInputPixelRect CampaignSystemFontsWin32::measure(HDC dc,CampaignSystemFontRole role,
  const CampaignSystemTextRequest& request) const {
- const std::wstring text(request.text.begin(),request.text.end());
+ const std::wstring text=concord::text::wideFromUtf16(std::u16string_view(request.text.data(),request.text.size()));
  return measure(dc,role,CampaignSystemWideTextRequest{text,request.rect,request.format,request.color});
 }
 }

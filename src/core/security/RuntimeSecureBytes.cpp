@@ -12,6 +12,8 @@
 #elif defined(__linux__)
 #include <cerrno>
 #include <sys/random.h>
+#elif defined(__APPLE__)
+#include <stdlib.h>
 #endif
 
 namespace {
@@ -38,6 +40,10 @@ public:
         const int code = errno;
         if (code == EINTR) return {ReadStatus::Interrupted, 0, code};
         return {code == ENOSYS ? ReadStatus::Unavailable : ReadStatus::Failure, 0, code};
+#elif defined(__APPLE__)
+        // The kernel CSPRNG; arc4random_buf never fails or blocks on macOS.
+        ::arc4random_buf(output.data(), output.size());
+        return {ReadStatus::Success, output.size(), 0};
 #else
         (void)output;
         return {ReadStatus::Unavailable, 0, 0};

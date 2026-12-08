@@ -16,6 +16,17 @@ endif()
 set(CONCORD_CONFIGURED_BUILD_PROFILE "${_concord_profile_identity}" CACHE INTERNAL "Owned build capability" FORCE)
 
 
+# Platforms whose window/device leaves are the Win32 implementations: Windows
+# itself, and the macOS product build through the Win32 compatibility layer.
+if(WIN32)
+    set(CONCORD_WIN32_API ON)
+elseif(APPLE AND NOT CONCORD_PORTABLE_CORE)
+    set(CONCORD_WIN32_API ON)
+    include(cmake/Win32Compat.cmake)
+else()
+    set(CONCORD_WIN32_API OFF)
+endif()
+
 # Keep this include order: these files share the root directory scope.
 # include() preserves existing src/tests paths and target enumeration.
 include(cmake/RuntimeSmokeTargets.cmake)
@@ -28,3 +39,7 @@ include(cmake/TestsUnitAndNetwork.cmake)
 include(cmake/TestsAssets.cmake)
 include(cmake/MultiplayerIntegration.cmake)
 include(cmake/TestsAdditionalRegression.cmake)
+
+if(APPLE AND CONCORD_WIN32_API AND TARGET concord_runtime)
+    target_link_libraries(concord_runtime PRIVATE concord_win32compat)
+endif()

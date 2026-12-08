@@ -1,6 +1,6 @@
 // Native UTF-16 chat integration. Included after the real UI host, WndProc and ordinary loader.
 bool runRuntimeChatTextSmokeProbe(RuntimeWindowState& stock,std::ostream& output) {
-    static_assert(sizeof(wchar_t)==2,"The frozen Windows oracle uses native UTF-16 units");
+    if constexpr(sizeof(wchar_t)!=2){(void)stock;output<<"chat text smoke: the frozen Windows oracle uses native UTF-16 units\n";return false;}
     struct Clock final : RuntimeUiClock {RuntimeUiTimeMs value=123456;mutable std::size_t reads=0;
         RuntimeUiTimeMs nowMs() const noexcept override {++reads;return value;}};
     struct ClockBinding {RuntimeWindowState& state;const RuntimeUiClock* previous;

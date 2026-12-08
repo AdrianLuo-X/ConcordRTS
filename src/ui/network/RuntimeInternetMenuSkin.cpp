@@ -1,5 +1,5 @@
 #include "ui/network/RuntimeInternetMenuSkin.h"
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 #include "ui/network/win32/RuntimeInternetMenuSkinDrawingWin32.h"
 #endif
 
@@ -282,7 +282,7 @@ std::string sourceFileName(const std::string& source) {
     return lowerAscii(fs::path(source).filename().string());
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 bool drawInternetSkinAsset(
     HDC dc,
     const RuntimeInternetMenuSkinAsset* asset,
@@ -578,7 +578,7 @@ std::string runtimeInternetMenuSkinRankAsset(std::uint32_t ladderRank) {
     )];
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 bool drawRuntimeInternetMenuSkinSurface(
     HDC dc,
     const RECT& bounds,
@@ -630,7 +630,7 @@ bool drawRuntimeInternetMenuSkinSurface(
     }
     if (faction == RuntimeInternetMenuSkinFaction::Observer) {
         const int top = 98;
-        const int left = std::max(24L, bounds.right - 264L);
+        const int left = std::max(LONG{24}, bounds.right - LONG{264});
         drawInternetSkinAsset(
             dc, skin.asset("obs_alli"), RECT{left, top, left + 78, top + 62});
         drawInternetSkinAsset(
@@ -771,7 +771,7 @@ bool drawRuntimeInternetMenuSkinButton(
 }
 #endif
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(CONCORD_WIN32_COMPAT)
 #include "ui/network/win32/diagnostics/RuntimeInternetSkinDrawingContract.inl"
 #endif
 
@@ -779,7 +779,7 @@ int runRuntimeInternetMenuSkinSmokeTest(
     const RuntimeConfig& config,
     const std::string& outputPath
 ) {
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(CONCORD_WIN32_COMPAT)
     (void)config;
     (void)outputPath;
     std::cerr << "Internet menu skin smoke requires Win32\n";

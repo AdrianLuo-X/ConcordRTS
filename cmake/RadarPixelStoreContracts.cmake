@@ -8,7 +8,7 @@ target_compile_definitions(concord_radar_pixel_store_value_contract PRIVATE "$<T
 if(CONCORD_MSVC_ABI)
  set_property(TARGET concord_radar_pixel_store_value_contract PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 endif()
-if(WIN32)
+if(CONCORD_WIN32_API)
  concord_add_profiled_leaf(concord_radar_pixel_store_win32 src/ui/radar/win32/RuntimeRadarPixelStoreWin32.cpp concord_runtime Runtime)
  concord_add_profiled_leaf(concord_radar_pixel_store_win32_contract_leaf src/ui/radar/win32/RuntimeRadarPixelStoreWin32.cpp concord_runtime_match_score_contract Contract)
  target_link_libraries(concord_runtime PRIVATE concord_radar_pixel_store_win32)

@@ -25947,7 +25947,7 @@ void stampRuntimeBridgeSurfaceSpans(
         const int searchSteps = std::clamp(
             (bounds.right - bounds.left) / std::max(1, camera.tileWidth)
                 + (bounds.bottom - bounds.top) / std::max(1, camera.tileHeight) + 2,
-            1L, 16L);
+            LONG{1}, LONG{16});
         for (int direction : {-1, 1}) {
             for (int step = 1; step <= searchSteps; ++step) {
                 const auto* candidate = terrainAt(

@@ -1,3 +1,7 @@
+#if !defined(_WIN32)
+// Native SDL3 mixer on macOS/Linux; XAudio2 below is the Windows implementation.
+#include "audio/backend/RuntimeVoiceAudioSdl.inl"
+#else
 #include "audio/backend/RuntimeVoiceAudio.h"
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -185,3 +189,4 @@ RuntimeVoiceAudioProbe RuntimeVoiceAudio::probe(std::uint64_t id) const {
     voice.device->GetOutputMatrix(impl_->master, result.channels, 2, result.matrix.data());
     return result;
 }
+#endif
