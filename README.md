@@ -16,6 +16,11 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-12 · Linux x86_64 原生构建与核心检查
+
+- 在 Ubuntu 24.04.5 LTS 上用 Clang 18.1.3 原生构建 12 个核心目标，10 项核心测试全部通过。补充 LP64、小端、SSE2、浮点运算、双线程原子操作和系统随机源检查。
+- 用同一生产会话推进 800 个 tick，含 7 个命令帧和 96 次恢复后观察。权威记录、两版存档及回放与 Windows 对照逐字节一致。另有 27 份会话恢复及 22 份任务恢复输出通过校验。详见[独立核心构建](#独立核心构建)。
+
 ### 2026-11-29
 
 - 修复 D3D11 地图绘制中侧栏建造进度的半透明合成。沿用原生查表命令和绘制顺序，按软件参考的规则逐通道截断，保留透明索引、缩放与裁剪。
@@ -267,6 +272,7 @@ ConcordRTS/
 │   │   └── offline_report_evidence/  离线报告的合成事件与规则
 │   ├── assets/                     资源解码与视频服务合同测试
 │   ├── infrastructure/             配置、文件、输入、窗口与菜单合同
+│   │   ├── linux_core/             Linux x86_64 ABI 与生产会话检查
 │   │   ├── task_executor/          有界任务执行器独立合同工程
 │   │   ├── main_back_buffer/       主窗口后台缓冲合同目标
 │   │   ├── frame_presenter/        Windows 软件帧提交合同目标
@@ -355,7 +361,7 @@ ConcordRTS/
 先准备组件，再从仓库根目录执行。新构建目录必须显式提供 Microsoft 头库根、SDK 根和版本、ABI 兼容版本；CRT 分发根可指定，也可从所选 Microsoft 组件发现。下面路径是中性示例，请按自己已安装的组件修改；版本值对应上述已验收组合：
 
 ```powershell
-$toolRoot = 'C:/Toolchains'
+$toolRoot = (Resolve-Path -LiteralPath '../Toolchains').Path
 $cmakeExe = "$toolRoot/CMake/bin/cmake.exe"
 $ninjaExe = "$toolRoot/Ninja/ninja.exe"
 $llvmRoot = "$toolRoot/LLVM"
@@ -459,13 +465,26 @@ Linux 上安装好 CMake、Ninja 和 Clang 后，从源码根目录执行：
 ```sh
 cmake -S . -B build/linux-clang-core-release -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_CXX_FLAGS="-ffp-contract=off -fno-fast-math" \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
   -DCONCORD_PORTABLE_CORE=ON
 cmake --build build/linux-clang-core-release --target concord_core_check --parallel 1
 ```
 
 原生验收使用 Ubuntu 24.04.5 x86_64 与 Clang 18.1.3。不同系统、编译器和配置使用不同构建目录，不能复用 Windows 缓存。
 
-[ProductionSessionLibraries.cmake](cmake/ProductionSessionLibraries.cmake) 另提供 `concord_production_session_recovery_smoke`，链接同一套生产会话，覆盖完整恢复与固定 tick 诊断。它没有加入固定的 10 项集合；运行所需的显式输入和输出条件见 [测试入口源码](tests/infrastructure/RuntimeProductionSessionRecoverySmoke.cpp) 及其包含的诊断实现，私人验收材料不随源码分发。
+[ProductionSessionLibraries.cmake](cmake/ProductionSessionLibraries.cmake) 提供独立的生产会话恢复目标。它与固定的十项核心测试分别运行。
+
+从同一源码根目录执行以下补充检查。使用 Bash、GNU coreutils、GNU findutils、sed、grep 和 libatomic，脚本从上面的构建目录读取编译器。每次使用一个尚不存在的输出目录，父目录须已存在。
+
+```sh
+cmake --build build/linux-clang-core-release --parallel 1 --target \
+  concord_production_session_recovery_smoke concord_secure_bytes_contract
+bash tests/infrastructure/linux_core/CheckLinuxCore.sh \
+  build/linux-clang-core-release build/linux-core-results-01
+```
+
+[Linux 核心检查](tests/infrastructure/linux_core/CheckLinuxCore.sh) 先编译并执行 [ABI 测试](tests/infrastructure/linux_core/LinuxCoreAbi.cpp)，再运行系统随机源及生产会话。它使用仓库自带的测试地图，无需官方素材。输出包括原始文件清单 `files.sha256` 和移除动态进程目录名后的 `outputs.sha256`。固定 tick 报告单独核对。已有输出目录或其他源码树的构建缓存会被拒绝。
 
 Linux 的原子文件实现同步临时文件并在同目录重命名，当前未同步父目录；不要将其目录项掉电持久性等同于 Windows 的写穿行为。Linux Schannel 返回不支持，完整非 Windows 窗口、音视频和 GPU 产品不在本次核心支持范围内。
 
@@ -502,9 +521,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 
 ```powershell
 .\bin\concord_runtime.exe `
-  --config "D:\MyPrivatePack\local_data\runtime_config.ini" `
-  --resource-root "D:\MyPrivatePack\RedAlert2" `
-  --local-data-root "D:\MyPrivatePack\local_data"
+  --config "..\MyPrivatePack\local_data\runtime_config.ini" `
+  --resource-root "..\MyPrivatePack\RedAlert2" `
+  --local-data-root "..\MyPrivatePack\local_data"
 ```
 
 如果旧配置中的默认地图使用了另一台电脑的绝对路径，可额外传入 `--map "你的本机地图路径"`。命令行参数会覆盖配置中的对应设置。
@@ -670,7 +689,7 @@ if ($LASTEXITCODE -ne 0) { throw '合同检查失败。' }
 结构检查入口见 [Run-StructureChecks.ps1](tools/testing/Run-StructureChecks.ps1)。它需要本工程已校验的 Clang/Ninja Release 构建目录、PowerShell 7，以及 Python 3.10 或更新版本的绝对路径。先按自己的安装位置修改示例解释器路径：
 
 ```powershell
-pwsh -NoProfile -File .\tools\testing\Run-LocalTests.ps1 -Compiler Clang -BuildDirectory build/clang-cl-x64-release -Configuration Release -StructureOnly -PythonExecutable 'C:/Toolchains/Python/python.exe'
+pwsh -NoProfile -File .\tools\testing\Run-LocalTests.ps1 -Compiler Clang -BuildDirectory build/clang-cl-x64-release -Configuration Release -StructureOnly -PythonExecutable (Resolve-Path -LiteralPath '../Toolchains/Python/python.exe').Path
 ```
 
 `-StructureOnly` 单独执行结构检查，不追加执行 12＋4 测试集合。入口校验缓存、刷新 CMake 元数据、冻结目标清单并运行合成夹具，然后检查依赖与精确例外；它不会构建游戏目标。结果默认写入已忽略的 `build/local-tests/structure-*/`，其中可能包含本机路径和环境信息，应留在本机。

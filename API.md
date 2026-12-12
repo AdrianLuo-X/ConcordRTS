@@ -321,6 +321,8 @@ bool finished() const;
 
 `CONCORD_PORTABLE_CORE=ON` 创建所选核心目标；`concord_core_check` 构建并执行固定的 10 项测试，`concord_production_session_recovery_smoke` 是另一个共享生产会话诊断入口。Windows 与 Linux 所选推进、保存和恢复的开发验收范围及构建示例见 [README](README.md#独立核心构建)。该能力不创建完整非 Windows 游戏窗口、音视频或 GPU 产品，Linux Schannel 明确返回不支持。
 
+[CheckLinuxCore.sh](tests/infrastructure/linux_core/CheckLinuxCore.sh) 接收两个位置参数，分别为当前源码树对应的 Linux x86_64 Release 核心构建目录和新的输出目录。它调用 `concord_secure_bytes_contract`，并用 `concord_production_session_recovery_smoke` 的默认模式及 `--committed-tick` 校验 53 份输出与独立运行报告。退出码 0 表示检查通过，错误源码根或构建类型返回 2，已存在的输出目录返回非零且保留原内容。
+
 ## 原子文件与系统随机源
 
 [RuntimeAtomicFile.h](src/core/io/RuntimeAtomicFile.h) 的 `runtimeWriteFileAtomically()` 接收目标路径和写入回调，在目标同目录创建临时文件、同步并关闭后替换发布。失败保留原目标，错误文本有长度上限；不会直接以截断方式打开目标文件。POSIX 当前同步文件并执行同目录重命名，未同步父目录，不承诺与 Windows 写穿相同的目录项掉电持久性。
@@ -1080,7 +1082,7 @@ struct FrameBackendOptions {
 
 ```powershell
 .\bin\concord_runtime.exe --help
-.\bin\concord_runtime.exe --config "D:\MyPrivatePack\local_data\runtime_config.ini" --resource-root "D:\MyPrivatePack\RedAlert2" --local-data-root "D:\MyPrivatePack\local_data"
+.\bin\concord_runtime.exe --config "..\MyPrivatePack\local_data\runtime_config.ini" --resource-root "..\MyPrivatePack\RedAlert2" --local-data-root "..\MyPrivatePack\local_data"
 ```
 
 常用参数：
@@ -1113,7 +1115,7 @@ struct FrameBackendOptions {
 .\build\clang-cl-x64-release\concord_rules_dump.exe --rules .\samples\rulesmd.ini --validate
 .\build\clang-cl-x64-release\concord_rules_dump.exe --rules .\samples\rulesmd.ini --export-json .\output\rules.json
 .\build\clang-cl-x64-release\concord_rules_dump.exe --map .\samples\map_basic.map --map-summary
-.\build\clang-cl-x64-release\concord_rules_dump.exe --mix "D:\MyPrivatePack\example.mix" --list-mix
+.\build\clang-cl-x64-release\concord_rules_dump.exe --mix "..\MyPrivatePack\example.mix" --list-mix
 ```
 
 一次调用只能选择一个动作。其他入口包括 `--dump-units`、`--dump-weapons`；使用 `--export-json <path>` 时可附加 `--art <ini>` 导出美术定义及关联。JSON 导出创建所需父目录，并覆盖同名输出文件。
@@ -1132,7 +1134,7 @@ struct FrameBackendOptions {
 ### 互联网服务
 
 ```powershell
-.\build\clang-cl-x64-release\concord_internet_service.exe --config "D:\MyPrivatePack\internet_service.ini"
+.\build\clang-cl-x64-release\concord_internet_service.exe --config "..\MyPrivatePack\internet_service.ini"
 ```
 
 服务入口仅接受上述 `--config <path>` 调用形式，运行于 Windows，TLS 使用 Schannel。服务承担 TCP/TLS 协调与中继。配置示例见 [internet_service.example.ini](samples/internet_service.example.ini) 和 [internet_client.example.ini](samples/internet_client.example.ini)。
