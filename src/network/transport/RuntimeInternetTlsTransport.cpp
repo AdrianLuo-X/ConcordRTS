@@ -1812,7 +1812,7 @@ void RuntimeInternetTlsServer::close() noexcept {
     impl_->boundPort = 0;
 }
 
-#else
+#elif !defined(CONCORD_RUNTIME_TLS_OPENSSL)
 
 struct RuntimeInternetTlsClient::Impl {
     RuntimeInternetTlsState state = RuntimeInternetTlsState::Idle;

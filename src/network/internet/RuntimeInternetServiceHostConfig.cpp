@@ -18,6 +18,11 @@
 #include <wincrypt.h>
 #include "network/transport/private/RuntimeInternetTlsCertificateWin32.h"
 #include "network/internet/private/RuntimeInternetServiceCertificateFactoryWin32.h"
+#elif defined(__linux__)
+#include "network/lobby/RuntimeRoomPassword.h"
+#ifdef CONCORD_RUNTIME_TLS_OPENSSL
+#include "network/transport/private/RuntimeInternetTlsCertificateOpenSsl.h"
+#endif
 #endif
 
 namespace {
@@ -256,6 +261,16 @@ bool sameThumbprint(
     }
     return constantTimeDigestEqual(observed, expected);
 }
+#elif defined(__linux__)
+bool credentialSha256(
+    std::span<const std::uint8_t> credential,
+    std::array<std::uint8_t, credentialSha256Bytes>& digest
+) noexcept {
+    runtime_room_password_detail::Sha256 hash;
+    hash.update(credential);
+    digest = hash.finish();
+    return true;
+}
 #endif
 
 } // namespace
@@ -377,7 +392,7 @@ RuntimeInternetServiceCredentialStore::makeVerifier(
             }
         }
         std::array<std::uint8_t, credentialSha256Bytes> observed{};
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
         const bool hashed = request.credential.size()
                 >= runtimeInternetServiceMinimumCredentialBytes
             && request.credential.size()
@@ -512,6 +527,10 @@ bool parseRuntimeInternetServiceHostConfigText(
                         "publicrelayaddress",
                         "certificatestorelocation",
                         "certificatestorename",
+#if defined(__linux__)
+                        "certificatefile",
+                        "certificatekeyfile",
+#endif
                         "certificatesha1"
                     };
                     if (!allowed.contains(key)) {
@@ -572,6 +591,12 @@ bool parseRuntimeInternetServiceHostConfigText(
                         }
                     } else if (key == "certificatestorename") {
                         candidate.certificate.storeName = value;
+#if defined(__linux__)
+                    } else if (key == "certificatefile") {
+                        candidate.certificate.certificateFile = value;
+                    } else if (key == "certificatekeyfile") {
+                        candidate.certificate.certificateKeyFile = value;
+#endif
                     } else if (!decodeHex(
                             value,
                             certificateSha1Bytes,
@@ -642,8 +667,29 @@ bool parseRuntimeInternetServiceHostConfigText(
         "certificatestorename",
         "certificatesha1"
     };
+#if defined(__linux__)
+    const bool usesCertificateFiles =
+        !candidate.certificate.certificateFile.empty()
+        || !candidate.certificate.certificateKeyFile.empty();
+    if (usesCertificateFiles
+        && (candidate.certificate.certificateFile.empty()
+            || candidate.certificate.certificateKeyFile.empty()
+            || serviceKeys.contains("certificatestorelocation")
+            || serviceKeys.contains("certificatestorename"))) {
+        secureClear(thumbprint);
+        return fail(
+            errorMessage,
+            "Service PEM certificate selection is incomplete or mixed with store settings"
+        );
+    }
+#endif
     if (!sawService || !sawCredentials
         || std::any_of(required.begin(), required.end(), [&](const char* key) {
+#if defined(__linux__)
+            const std::string_view name(key);
+            if (usesCertificateFiles && (name == "certificatestorelocation"
+                || name == "certificatestorename")) return false;
+#endif
             return !serviceKeys.contains(key);
         })
         || candidate.credentials.size() == 0U) {
@@ -655,7 +701,12 @@ bool parseRuntimeInternetServiceHostConfigText(
     }
     if (!validIdentity(candidate.serviceId)
         || !validPublicAddress(candidate.publicRelayAddress)
+#if defined(__linux__)
+        || (!usesCertificateFiles
+            && !validStoreName(candidate.certificate.storeName))
+#else
         || !validStoreName(candidate.certificate.storeName)
+#endif
         || thumbprint.size() != certificateSha1Bytes
         || !nonzero(thumbprint)) {
         secureClear(thumbprint);
@@ -717,6 +768,22 @@ bool loadRuntimeInternetServiceHostConfig(
         )) {
         return false;
     }
+#if defined(__linux__)
+    if (!candidate.certificate.certificateFile.empty()) {
+        const auto absoluteConfig = std::filesystem::absolute(path, fileError);
+        if (fileError) {
+            return fail(
+                errorMessage,
+                "service configuration directory could not be resolved"
+            );
+        }
+        const auto directory = absoluteConfig.parent_path();
+        candidate.certificate.certificateFile =
+            directory / candidate.certificate.certificateFile;
+        candidate.certificate.certificateKeyFile =
+            directory / candidate.certificate.certificateKeyFile;
+    }
+#endif
     candidate.communityStatePath = path;
     candidate.communityStatePath += ".community.state";
     config = std::move(candidate);
@@ -732,6 +799,9 @@ struct RuntimeInternetServiceCertificateContext::Impl {
     ~Impl() {
         if (context != nullptr) CertFreeCertificateContext(context);
     }
+#elif defined(CONCORD_RUNTIME_TLS_OPENSSL)
+    RuntimeInternetTlsOpenSslContext context{nullptr, SSL_CTX_free};
+    std::optional<RuntimeInternetTlsCertificateInterop> tlsBinding;
 #endif
 };
 
@@ -757,6 +827,10 @@ serverCertificate() const noexcept {
 #ifdef _WIN32
     return impl_ ? impl_->tlsBinding.serverCertificate()
                  : RuntimeInternetTlsServerCertificate{};
+#elif defined(CONCORD_RUNTIME_TLS_OPENSSL)
+    return impl_ && impl_->tlsBinding
+        ? impl_->tlsBinding->serverCertificate()
+        : RuntimeInternetTlsServerCertificate{};
 #else
     return {};
 #endif
@@ -845,6 +919,50 @@ bool loadRuntimeInternetServiceCertificate(
 ) {
     errorMessage.clear();
     certificate.reset();
+#if defined(__linux__)
+    if (!selection.certificateFile.empty()
+        || !selection.certificateKeyFile.empty()) {
+        if (!selection.storeName.empty()
+            || !selection.certificateFile.is_absolute()
+            || !selection.certificateKeyFile.is_absolute()
+            || !nonzero(selection.sha1Thumbprint)) {
+            return fail(errorMessage, "server PEM certificate selection is invalid");
+        }
+#ifdef CONCORD_RUNTIME_TLS_OPENSSL
+        const auto& chainPath = selection.certificateFile.native();
+        const auto& keyPath = selection.certificateKeyFile.native();
+        if (chainPath.find('\0') != std::string::npos
+            || keyPath.find('\0') != std::string::npos) {
+            return fail(errorMessage, "server PEM certificate selection is invalid");
+        }
+        auto context = makeRuntimeInternetTlsOpenSslContext(true, errorMessage);
+        if (!context) return false;
+        SSL_CTX_set_default_passwd_cb(context.get(),
+            [](char*, int, int, void*) -> int { return 0; });
+        if (SSL_CTX_use_certificate_chain_file(context.get(), chainPath.c_str()) != 1) {
+            return fail(errorMessage, "server PEM certificate chain could not be loaded");
+        }
+        std::array<std::uint8_t, certificateSha1Bytes> thumbprint{};
+        unsigned int size = 0;
+        X509* leaf = SSL_CTX_get0_certificate(context.get());
+        if (!leaf || X509_digest(leaf, EVP_sha1(), thumbprint.data(), &size) != 1
+            || size != thumbprint.size()
+            || CRYPTO_memcmp(thumbprint.data(), selection.sha1Thumbprint.data(),
+                   thumbprint.size()) != 0) {
+            return fail(errorMessage, "server certificate fingerprint did not match");
+        }
+        if (SSL_CTX_use_PrivateKey_file(context.get(), keyPath.c_str(), SSL_FILETYPE_PEM) != 1
+            || SSL_CTX_check_private_key(context.get()) != 1) {
+            return fail(errorMessage, "server PEM private key could not be loaded or did not match");
+        }
+        certificate.impl_->context = std::move(context);
+        certificate.impl_->tlsBinding.emplace(certificate.impl_->context.get());
+        return true;
+#else
+        return fail(errorMessage, "the native TLS certificate backend is unavailable");
+#endif
+    }
+#endif
     if (!validStoreName(selection.storeName)
         || !nonzero(selection.sha1Thumbprint)) {
         return fail(errorMessage, "server certificate selection is invalid");

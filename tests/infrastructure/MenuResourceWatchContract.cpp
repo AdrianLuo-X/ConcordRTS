@@ -37,6 +37,63 @@ bool invalidated(const RuntimeMenuResourceWatch& watch, const RuntimeMenuResourc
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     return !watch.unchanged(paths);
 }
+#ifdef __linux__
+std::size_t inotifyDescriptors() {
+    std::size_t count = 0;
+    for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+        if (fs::read_symlink(entry.path()) == "anon_inode:inotify") ++count;
+    }
+    return count;
+}
+
+void testLinuxTreeEdges(const fs::path& base) {
+    const auto fixedSize = roots(base / "fixed-size");
+    const fs::path input = fixedSize.resourceRoot / "nested" / "rules.ini";
+    write(input, "old");
+    const auto timestamp = fs::last_write_time(input);
+    RuntimeMenuResourceWatch contents(fixedSize);
+    check(contents.unchanged(fixedSize), "existing resource file baseline");
+    write(input, "new");
+    fs::last_write_time(input, timestamp);
+    check(invalidated(contents, fixedSize), "same-size resource write with restored timestamp");
+
+    const fs::path originalParent = base / "replace-parent";
+    const auto original = roots(originalParent);
+    RuntimeMenuResourceWatch moved(original);
+    check(moved.unchanged(original), "ancestor replacement baseline");
+    fs::rename(originalParent, base / "detached-parent");
+    const auto replacement = roots(originalParent);
+    check(moved.sameRoots(replacement) && !moved.unchanged(replacement),
+        "same lexical paths backed by new directories are stale");
+    RuntimeMenuResourceWatch renewed(replacement);
+    check(renewed.unchanged(replacement), "replacement tree can be monitored");
+
+    const fs::path external = base / "external";
+    const fs::path externalFile = external / "resource.ini";
+    write(externalFile, "outside");
+    const auto linkedDirectory = roots(base / "linked-directory");
+    fs::create_directory_symlink(external, linkedDirectory.resourceRoot / "linked");
+    RuntimeMenuResourceWatch unsafeDirectory(linkedDirectory);
+    check(!unsafeDirectory.unchanged(linkedDirectory), "nested symlink requires reload");
+
+    const auto linkedFile = roots(base / "linked-file");
+    fs::create_hard_link(externalFile, linkedFile.resourceRoot / "nested" / "linked.ini");
+    RuntimeMenuResourceWatch unsafeFile(linkedFile);
+    check(!unsafeFile.unchanged(linkedFile), "external hard link requires reload");
+
+    const fs::path rootTarget = base / "linked-root-target";
+    fs::create_directories(rootTarget / "nested");
+    const fs::path rootLink = base / "linked-root";
+    fs::create_directory_symlink(rootTarget, rootLink);
+    auto aliased = replacement;
+    aliased.resourceRoot = rootTarget / "";
+    RuntimeMenuResourceWatch physicalRoot(aliased);
+    check(physicalRoot.unchanged(aliased), "physical root with trailing separator stays fresh");
+    aliased.resourceRoot = rootLink / "";
+    RuntimeMenuResourceWatch unsafeRoot(aliased);
+    check(!unsafeRoot.unchanged(aliased), "root symlink with trailing separator requires reload");
+}
+#endif
 }
 
 int main(int argc, char** argv) {
@@ -52,11 +109,14 @@ int main(int argc, char** argv) {
     alias.resourceRoot /= "nested/..";
     alias.localDataRoot /= "resources/..";
     check(watch.sameRoots(alias), "absolute lexical normalization");
+#ifdef __linux__
+    check(watch.unchanged(alias), "equivalent native directory roots stay fresh");
+#endif
     auto changed = native; changed.resourceRoot /= "different";
     check(!watch.sameRoots(changed) && !watch.unchanged(changed), "resource root mismatch");
     changed = native; changed.localDataRoot /= "different";
     check(!watch.sameRoots(changed) && !watch.unchanged(changed), "local root mismatch");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     check(watch.unchanged(native), "native Unicode tree initially fresh");
     write(native.localDataRoot / "runtime_config.ini", "[Preferences]\nVolume=37\n");
     write(native.localDataRoot / "campaign_progress.ini", "[Progress]\nMission=1\n");
@@ -98,10 +158,17 @@ int main(int argc, char** argv) {
     // separate untouched tree: Windows may publish a close/write notification
     // after the write operation has returned, correctly making that tree stale.
     const auto generations = roots(base / "generations");
+#ifdef __linux__
+    const auto beforeGenerations = inotifyDescriptors();
+#endif
     for (int i = 0; i < 128; ++i) {
         RuntimeMenuResourceWatch generation(generations);
         check(generation.unchanged(generations), "repeated owner create/destroy");
     }
+#ifdef __linux__
+    check(inotifyDescriptors() == beforeGenerations, "all generation descriptors released");
+    testLinuxTreeEdges(base);
+#endif
 #else
     check(!watch.unchanged(native), "unimplemented notifications require reload");
 #endif
@@ -109,8 +176,14 @@ int main(int argc, char** argv) {
     RuntimeMenuResourceWatch unavailableResource(missing);
     check(!unavailableResource.unchanged(missing), "unavailable resource notification requires reload");
     missing = native; missing.localDataRoot = base / "missing-local";
+#ifdef __linux__
+    const auto beforePartialFailure = inotifyDescriptors();
+#endif
     RuntimeMenuResourceWatch unavailableExports(missing);
     check(!unavailableExports.unchanged(missing), "unavailable export notification requires reload");
+#ifdef __linux__
+    check(inotifyDescriptors() == beforePartialFailure, "partial setup releases the inotify descriptor");
+#endif
     write(base / "file-root", "not a directory");
     missing = native; missing.resourceRoot = base / "file-root";
     RuntimeMenuResourceWatch wrongType(missing);

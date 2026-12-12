@@ -21,6 +21,11 @@ struct RuntimeInternetServiceCertificateSelection {
         RuntimeInternetCertificateStoreLocation::LocalMachine;
     std::string storeName;
     std::array<std::uint8_t, 20U> sha1Thumbprint{};
+#if defined(__linux__)
+    // The deployment file loader anchors relative PEM paths to the INI.
+    std::filesystem::path certificateFile;
+    std::filesystem::path certificateKeyFile;
+#endif
 };
 
 struct RuntimeInternetServiceHostDeploymentConfig;

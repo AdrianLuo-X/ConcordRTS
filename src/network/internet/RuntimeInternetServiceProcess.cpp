@@ -33,21 +33,57 @@ BOOL WINAPI consoleControlHandler(DWORD event) noexcept {
         return FALSE;
     }
 }
+#elif defined(__linux__)
+// Linux signal dispositions are process-wide, so one control owns both.
+std::atomic_flag signalControlClaimed{};
+static_assert(std::atomic_bool::is_always_lock_free);
+
+void stopSignalHandler(int) noexcept {
+    stopRequested.store(true, std::memory_order_relaxed);
+}
 #endif
 
 } // namespace
 
+#ifdef __linux__
+runtime_service_console_detail::SystemControl::~SystemControl() {
+    remove();
+}
+#endif
+
 bool runtime_service_console_detail::SystemControl::install() noexcept {
 #ifdef _WIN32
     return SetConsoleCtrlHandler(consoleControlHandler, TRUE) != FALSE;
+#elif defined(__linux__)
+    if (signalControlClaimed.test_and_set(std::memory_order_acquire)) {
+        return false;
+    }
+    // Start with a clean flag before the first handler can receive a stop.
+    ::stopRequested.store(false, std::memory_order_relaxed);
+    struct sigaction action{};
+    action.sa_handler = stopSignalHandler;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGINT, &action, &previousInterrupt_) != 0) {
+        signalControlClaimed.clear(std::memory_order_release);
+        return false;
+    }
+    if (sigaction(SIGTERM, &action, &previousTermination_) != 0) {
+        (void)sigaction(SIGINT, &previousInterrupt_, nullptr);
+        signalControlClaimed.clear(std::memory_order_release);
+        return false;
+    }
+    installed_ = true;
+    return true;
 #else
     return false;
 #endif
 }
 
+#ifndef __linux__
 void runtime_service_console_detail::SystemControl::resetStop() noexcept {
     ::stopRequested.store(false, std::memory_order_relaxed);
 }
+#endif
 
 bool runtime_service_console_detail::SystemControl::stopRequested() const noexcept {
     return ::stopRequested.load(std::memory_order_relaxed);
@@ -60,6 +96,12 @@ void runtime_service_console_detail::SystemControl::idleTwoMilliseconds() {
 void runtime_service_console_detail::SystemControl::remove() noexcept {
 #ifdef _WIN32
     (void)SetConsoleCtrlHandler(consoleControlHandler, FALSE);
+#elif defined(__linux__)
+    if (!installed_) return;
+    (void)sigaction(SIGTERM, &previousTermination_, nullptr);
+    (void)sigaction(SIGINT, &previousInterrupt_, nullptr);
+    installed_ = false;
+    signalControlClaimed.clear(std::memory_order_release);
 #endif
 }
 
@@ -73,7 +115,9 @@ int runtime_service_console_detail::runOpenedHost(
         host.close();
         return 5;
     }
+#ifndef __linux__
     control.resetStop();
+#endif
     std::cout << "Internet service '" << deployment.serviceId
               << "' listening on TCP port " << host.port()
               << "; public relay " << deployment.publicRelayAddress
@@ -104,7 +148,7 @@ int runRuntimeInternetServiceProcess(
     RuntimeInternetServiceHostConfig config,
     const RuntimeInternetServiceHostDeploymentConfig& deployment
 ) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     std::string error;
     if (!host.open(std::move(config), error)) {
         std::cerr << "Service startup error: " << error << '\n';

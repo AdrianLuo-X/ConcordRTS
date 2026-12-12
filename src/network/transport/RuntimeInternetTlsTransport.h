@@ -38,7 +38,7 @@ struct RuntimeInternetTlsClientConfig {
     std::string serverName;
     RuntimeInternetTlsLimits limits;
     // Pinning is an additional restriction.  A matching pin never bypasses
-    // the Windows system certificate chain or hostname checks.
+    // certificate chain or hostname checks.
     std::optional<RuntimeInternetTlsSha256> leafCertificateSha256;
     bool checkCertificateRevocation = true;
     // Empty uses system trust. A configured private authority is borrowed;
@@ -53,7 +53,7 @@ struct RuntimeInternetTlsPollResult {
 };
 
 // Incremental outbound TCP + TLS connector.  Network sockets remain
-// nonblocking after begin(); poll() advances connect and Schannel handshakes.
+// nonblocking after begin(); poll() advances connect and TLS handshakes.
 // The identity supplied here must already describe the authenticated local
 // service/account route maintained by the embedding service adapter.
 class RuntimeInternetTlsClient {

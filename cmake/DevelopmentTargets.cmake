@@ -1,5 +1,26 @@
 if(CONCORD_PORTABLE_CORE)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        include("${CMAKE_CURRENT_LIST_DIR}/InternetServiceTargets.cmake")
+        option(CONCORD_LINUX_FILE_SERVICE_TESTS "Build and register native Linux file service contracts" OFF)
+        if(CONCORD_LINUX_FILE_SERVICE_TESTS)
+            add_subdirectory(tests/infrastructure/linux_file_services)
+        endif()
+    endif()
     include("${CMAKE_CURRENT_LIST_DIR}/CoreTargets.cmake")
+    if(TARGET concord_internet_service)
+        include("${CMAKE_CURRENT_LIST_DIR}/ServiceProcessContracts.cmake")
+        concord_add_internet_service_config_smoke()
+        target_link_libraries(concord_internet_service_host_core PRIVATE Threads::Threads)
+        # Build service work explicitly while the portable core gate keeps its own targets.
+        set_property(TARGET
+            concord_internet_service
+            concord_internet_service_host_core
+            concord_internet_service_host_config_smoke
+            concord_service_process_contract_leaf
+            concord_service_random_bytes_contract_leaf
+            concord_service_random_bytes_contract
+            PROPERTY EXCLUDE_FROM_ALL TRUE)
+    endif()
     return()
 endif()
 
@@ -587,22 +608,7 @@ target_include_directories(
     concord_multiplayer_compatibility_fingerprint_smoke PRIVATE src
 )
 
-add_executable(concord_runtime_config_smoke
-    tests/infrastructure/RuntimeConfigSmoke.cpp
-    src/runtime/config/RuntimeConfig.cpp
-    src/runtime/config/RuntimeConfigPaths.cpp
-    src/core/io/RuntimeExecutableDirectory.cpp
-    src/runtime/campaign/RuntimeCampaignDataSource.cpp
-    src/ui/settings/RuntimeSettings.cpp
-    src/core/io/RuntimeAtomicFile.cpp
-    src/core/io/IniFile.cpp
-    src/assets/archive/MixArchive.cpp
-    src/assets/archive/WestwoodCrypto.cpp
-)
-target_include_directories(concord_runtime_config_smoke PRIVATE src)
-if(CONCORD_MSVC_FRONTEND)
-    concord_target_compile_options(concord_runtime_config_smoke PRIVATE /utf-8 /FS /W4 /permissive-)
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/RuntimeConfigSmokeTarget.cmake")
 
 add_subdirectory(tests/infrastructure/file_path)
 add_subdirectory(tests/infrastructure/resource_path)
@@ -781,33 +787,7 @@ target_include_directories(
     concord_internet_service_transport_smoke PRIVATE src
 )
 
-add_library(concord_internet_service_host_core STATIC
-    src/network/internet/RuntimeInternetServiceHost.cpp
-    src/network/internet/RuntimeInternetServiceHostConfig.cpp
-    src/network/transport/RuntimeInternetServiceTransport.cpp
-    src/network/transport/RuntimeInternetTlsTransport.cpp
-    src/network/internet/RuntimeInternetCommunity.cpp
-    src/network/internet/RuntimeInternetCoordinator.cpp
-    src/network/internet/RuntimeInternetMatchmaking.cpp
-    src/network/transport/RuntimeInternetMatchmakingProtocol.cpp
-    src/network/transport/RuntimeInternetConnectivity.cpp
-    src/network/transport/RuntimeInternetTcpTunnelProxy.cpp
-    src/network/session/RuntimeLanTransport.cpp
-    src/network/protocol/RuntimeMultiplayerProtocol.cpp
-    src/network/session/RuntimeMultiplayerSessionSystem.cpp
-    src/network/protocol/RuntimeMultiplayerMatchSetup.cpp
-    src/network/snapshots/RuntimeMultiplayerSnapshotTransfer.cpp
-    src/network/lockstep/RuntimeMultiplayerGameplayCommand.cpp
-    src/network/lockstep/RuntimeMultiplayerLockstep.cpp
-)
-target_include_directories(concord_internet_service_host_core PUBLIC src)
-
-add_executable(concord_internet_service
-    src/network/internet/RuntimeInternetServiceMain.cpp
-)
-target_link_libraries(
-    concord_internet_service PRIVATE concord_internet_service_host_core
-)
+include("${CMAKE_CURRENT_LIST_DIR}/InternetServiceTargets.cmake")
 
 add_executable(concord_internet_service_host_smoke
     tests/internet/RuntimeInternetServiceHostSmoke.cpp
@@ -834,13 +814,7 @@ target_link_libraries(
     PRIVATE concord_internet_service_host_core
 )
 
-add_executable(concord_internet_service_host_config_smoke
-    tests/internet/RuntimeInternetServiceHostConfigSmoke.cpp
-)
-target_link_libraries(
-    concord_internet_service_host_config_smoke
-    PRIVATE concord_internet_service_host_core
-)
+concord_add_internet_service_config_smoke()
 
 add_executable(concord_internet_multiplayer_menu_smoke
     tests/internet/RuntimeInternetMultiplayerMenuSmoke.cpp

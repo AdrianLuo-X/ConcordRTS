@@ -10,11 +10,17 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 源码包含遭遇战、AI、战役、局域网与互联网联机、观战、存档与联机恢复，以及规则分析、地图解析、资源读取和导出工具。遭遇战菜单可选择 Win32 或可选的 SDL3 软件窗口；Win32 大厅和选图页另可显式启用 GPU 绘制，开始战局后使用 Win32 游戏窗口。主战局默认使用软件绘制与呈现，也可显式选择 D3D11 完整帧呈现或地图 GPU 绘制。地图 GPU 路径覆盖地形、物体材质、阴影、光照与迷雾显示；资源解码、几何、地形查询、视野和模拟仍由 CPU 的原实现负责。硬件与 WARP 分别选择，`auto` 当前使用软件；地图命令索引准备可选工作线程，默认仍为同步参考算法。
 
-另提供独立核心构建，复用游戏中的实际生产模拟、命令、保存和恢复实现，无需创建窗口、图形、音频或视频设备。已在 Windows Clang 和 Ubuntu 24.04.5 x86_64／Clang 18.1.3 上运行所选核心，并对照推进和恢复结果。Linux 的 POSIX 文件、UDP／TCP 和系统随机源已完成所选原生检查；完整 Linux／macOS 游戏及其窗口、音视频和 GPU 后端尚未构建运行，Linux TLS 的 Schannel 实现明确不支持。
+独立核心构建复用实际模拟、命令、保存和恢复实现。已在 Windows Clang 和 Ubuntu 24.04.5 x86_64／Clang 18.1.3 上运行并对照推进与恢复结果。Linux 已验证文件、时钟、系统随机源和网络服务，完整 Linux 游戏窗口、音视频和 GPU 画面尚未验收。
 
 项目仍在持续开发，不保证原版所有细节、全部战役或任意第三方 MOD 均已完整兼容。
 
 ## 更新记录
+
+### 2026-12-12 · Linux 原生网络与系统服务
+
+- Ubuntu x86_64 联合构建通过 14 项测试。保留原有资源优先级和保存格式，验证便携配置、文件监视、写入失败时保留旧文件，以及进程中断后的读回与重试。
+- Linux 网络服务使用 OpenSSL 3。实测 TLS 1.2 和 1.3 的证书与主机名校验、在线认证、中继及活动连接下的正常停止。局域网广播覆盖同一虚拟机内的两个进程。
+- 新增 Linux 单调时钟，复用主菜单控制器验证页面切换、关闭和退出时的最后一次读取。测试使用无窗口宿主。
 
 ### 2026-12-12 · Linux x86_64 原生构建与核心检查
 
@@ -273,6 +279,8 @@ ConcordRTS/
 │   ├── assets/                     资源解码与视频服务合同测试
 │   ├── infrastructure/             配置、文件、输入、窗口与菜单合同
 │   │   ├── linux_core/             Linux x86_64 ABI 与生产会话检查
+│   │   ├── linux_file_services/    配置、路径、资源与目录变更检查
+│   │   ├── linux_ui_clock/         单调时钟与主菜单控制器检查
 │   │   ├── task_executor/          有界任务执行器独立合同工程
 │   │   ├── main_back_buffer/       主窗口后台缓冲合同目标
 │   │   ├── frame_presenter/        Windows 软件帧提交合同目标
@@ -321,6 +329,7 @@ ConcordRTS/
 │   ├── Sdl3Window.cmake             可选 SDL3 软件窗口接入，默认关闭
 │   ├── RunSecondWindowNative.cmake  真实菜单窗口合同执行入口
 │   ├── dependencies/               第三方依赖的工具链配置
+│   ├── InternetServiceTargets.cmake 互联网服务与 TLS 依赖
 │   ├── CoreTargets.cmake           独立核心的实际目标与生产库
 │   ├── ProductionSessionLibraries.cmake  共享生产会话与无窗口恢复入口
 │   ├── CoreTestSuite.cmake         核心测试集合与串行检查入口
@@ -486,7 +495,34 @@ bash tests/infrastructure/linux_core/CheckLinuxCore.sh \
 
 [Linux 核心检查](tests/infrastructure/linux_core/CheckLinuxCore.sh) 先编译并执行 [ABI 测试](tests/infrastructure/linux_core/LinuxCoreAbi.cpp)，再运行系统随机源及生产会话。它使用仓库自带的测试地图，无需官方素材。输出包括原始文件清单 `files.sha256` 和移除动态进程目录名后的 `outputs.sha256`。固定 tick 报告单独核对。已有输出目录或其他源码树的构建缓存会被拒绝。
 
-Linux 的原子文件实现同步临时文件并在同目录重命名，当前未同步父目录；不要将其目录项掉电持久性等同于 Windows 的写穿行为。Linux Schannel 返回不支持，完整非 Windows 窗口、音视频和 GPU 产品不在本次核心支持范围内。
+Linux 原子写入先同步临时文件，再在同一目录内重命名。父目录未单独同步，测试覆盖写入失败和进程中断，未验证断电后的目录项持久性。
+
+### Linux 网络与系统服务
+
+在 Ubuntu 24.04.5 LTS x86_64 上使用 Clang 18.1.3、CMake 3.28.3 和 Ninja 构建。互联网服务的 TLS 后端需要 OpenSSL 3 开发文件，实测版本为 3.0.13。源码仓库不包含外部库、证书或服务凭据。文件回归使用各自独立的目录，保留生成的样本。
+
+```sh
+cmake -S . -B build/linux-services -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_CXX_FLAGS="-ffp-contract=off -fno-fast-math" \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
+  -DCONCORD_PORTABLE_CORE=ON -DCONCORD_LINUX_FILE_SERVICE_TESTS=ON
+cmake --build build/linux-services --parallel 1 --target \
+  concord_core_check concord_linux_file_service_check concord_internet_service
+```
+
+服务接受 `--config` 指定的部署配置，Linux 的 PEM 证书选择与信任规则见 [API 说明](API.md#互联网服务)。缺少 OpenSSL 3 开发文件时，独立核心仍能配置，服务不能提供 TLS。
+
+以下独立检查把 Linux 时钟交给生产主菜单控制器，并运行原有时间策略和菜单值测试。
+
+```sh
+cmake -S tests/infrastructure/linux_ui_clock -B build/linux-ui-clock -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_CXX_FLAGS="-ffp-contract=off -fno-fast-math" \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG"
+cmake --build build/linux-ui-clock --parallel 1
+ctest --test-dir build/linux-ui-clock --no-tests=error --output-on-failure -j 1
+```
 
 ### 显式 MSVC 参考构建
 

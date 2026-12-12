@@ -30,6 +30,7 @@ constexpr RuntimeTunnelSocket invalidTunnelSocket = INVALID_SOCKET;
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -364,7 +365,11 @@ RuntimeInternetTcpStreamIoResult writeSocket(
         socket,
         reinterpret_cast<const char*>(source.data()),
         requested,
+#ifdef __linux__
+        MSG_NOSIGNAL
+#else
         0
+#endif
     );
     if (sent > 0) {
         return {

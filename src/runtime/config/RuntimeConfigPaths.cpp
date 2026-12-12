@@ -17,6 +17,13 @@ bool isProjectRoot(const fs::path& path) {
         && (pathExists(path / "RedAlert2") || pathExists(path / ".git"));
 }
 
+#if defined(__linux__)
+bool hasDeployedRuntimeConfig(const fs::path& directory) {
+    std::error_code error;
+    return fs::is_regular_file(directory / "local_data" / "runtime_config.ini", error);
+}
+#endif
+
 fs::path normalized(const fs::path& path) {
     std::error_code error;
     const fs::path canonical = fs::weakly_canonical(path, error);
@@ -45,6 +52,17 @@ std::filesystem::path runtimeConfigProjectRoot(
     for (const fs::path& candidate : candidates) {
         if (isProjectRoot(candidate)) return candidate;
     }
+#if defined(__linux__)
+    // A deployed game can have local data alongside the executable or beside bin/.
+    if (!executableDirectory.empty()) {
+        const fs::path applicationDirectory = normalized(executableDirectory);
+        if (hasDeployedRuntimeConfig(applicationDirectory)) return applicationDirectory;
+        if (applicationDirectory.filename() == "bin") {
+            const fs::path applicationRoot = applicationDirectory.parent_path();
+            if (hasDeployedRuntimeConfig(applicationRoot)) return applicationRoot;
+        }
+    }
+#endif
     if (!candidates.empty()) return candidates.front();
     return fs::current_path();
 }

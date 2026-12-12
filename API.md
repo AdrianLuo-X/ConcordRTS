@@ -319,7 +319,9 @@ bool finished() const;
 
 [RuntimeHostLoopPort](src/runtime/timing/RuntimeHostLoopPort.h) 保留消息队列处理与一次空闲休眠两个同步动作，调用发生在原会话／UI 线程。[RuntimeTimerResolutionScope](src/runtime/timing/RuntimeTimerResolutionScope.h) 借用比作用域长寿的端口，仅对成功的 `begin()` 尝试一次 `end()`；关闭失败会保留返回结果，重复 `close()` 或析构不会隐式重试。
 
-`CONCORD_PORTABLE_CORE=ON` 创建所选核心目标；`concord_core_check` 构建并执行固定的 10 项测试，`concord_production_session_recovery_smoke` 是另一个共享生产会话诊断入口。Windows 与 Linux 所选推进、保存和恢复的开发验收范围及构建示例见 [README](README.md#独立核心构建)。该能力不创建完整非 Windows 游戏窗口、音视频或 GPU 产品，Linux Schannel 明确返回不支持。
+`CONCORD_PORTABLE_CORE=ON` 创建所选核心目标；`concord_core_check` 构建并执行固定的 10 项测试，`concord_production_session_recovery_smoke` 是另一个共享生产会话诊断入口。Windows 与 Linux 所选推进、保存和恢复的开发验收范围及构建示例见 [README](README.md#独立核心构建)。独立核心不创建游戏窗口、音视频或 GPU 设备。Linux 时钟与网络服务的构建见 [Linux 网络与系统服务](README.md#linux-网络与系统服务)。
+
+[Linux 时钟](src/runtime/host/RuntimeUiClockLinux.h) 通过 `runtimeLinuxUiClock()` 借出进程期有效的只读 `RuntimeUiClock`。它返回单调毫秒数，用于本地表现。原生测试覆盖主菜单阶段切换和晚期读取，不向模拟、存档或网络哈希注入表现时间。
 
 [CheckLinuxCore.sh](tests/infrastructure/linux_core/CheckLinuxCore.sh) 接收两个位置参数，分别为当前源码树对应的 Linux x86_64 Release 核心构建目录和新的输出目录。它调用 `concord_secure_bytes_contract`，并用 `concord_production_session_recovery_smoke` 的默认模式及 `--committed-tick` 校验 53 份输出与独立运行报告。退出码 0 表示检查通过，错误源码根或构建类型返回 2，已存在的输出目录返回非零且保留原内容。
 
@@ -1137,9 +1139,13 @@ struct FrameBackendOptions {
 .\build\clang-cl-x64-release\concord_internet_service.exe --config "..\MyPrivatePack\internet_service.ini"
 ```
 
-服务入口仅接受上述 `--config <path>` 调用形式，运行于 Windows，TLS 使用 Schannel。服务承担 TCP/TLS 协调与中继。配置示例见 [internet_service.example.ini](samples/internet_service.example.ini) 和 [internet_client.example.ini](samples/internet_client.example.ini)。
+Windows 和 Linux 服务入口都接受 `--config <path>`。Windows 使用 Schannel，Linux 服务目标使用 OpenSSL 3。服务承担 TCP/TLS 协调与中继。配置示例见 [internet_service.example.ini](samples/internet_service.example.ini) 和 [internet_client.example.ini](samples/internet_client.example.ini)。
 
-服务端配置要求各一个 `[Service]` 和 `[Credentials]` 段，示例中的七个服务键均为必填，凭据段至少包含一个客户端。服务端保存原始凭据字节的 SHA-256 摘要，客户端保存原始 `CredentialHex`；所有公开示例值均须在实际部署时替换。社区状态保存在 `<配置路径>.community.state`。
+服务端配置要求各一个 `[Service]` 和 `[Credentials]` 段，Windows 示例中的七个服务键均为必填，凭据段至少包含一个客户端。服务端保存原始凭据字节的 SHA-256 摘要，客户端保存原始 `CredentialHex`；所有公开示例值均须在实际部署时替换。社区状态保存在 `<配置路径>.community.state`。
+
+Linux 部署沿用相同的配置段。将 Windows 示例的 `CertificateStoreLocation` 和 `CertificateStoreName` 替换为 `CertificateFile` 和 `CertificateKeyFile`，分别指定 PEM 证书链和匹配的 PEM 私钥。相对路径从配置文件所在目录解析。两种选择方式不能混用。保留 `CertificateSha1` 用于核对所选服务器证书的身份。
+
+客户端使用 `serverName` 校验 DNS 名称或 IP 地址，并验证证书链。默认启用撤销检查，信任存储需提供相应的 CRL。设置 `leafCertificateSha256` 会追加叶证书指纹检查。Linux 服务收到 `SIGINT` 或 `SIGTERM` 后走正常停止流程。
 
 服务端 C++ 入口包括：
 

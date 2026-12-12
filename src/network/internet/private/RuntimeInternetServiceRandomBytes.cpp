@@ -1,7 +1,7 @@
 #include "network/internet/private/RuntimeInternetServiceRandomBytes.h"
 #include <algorithm>
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 namespace {
 class RuntimeServiceSystemRandomSource final : public runtime_service_random_detail::Source {
 public:
@@ -29,12 +29,11 @@ bool runtime_service_random_detail::fill(
 }
 
 bool runtime_service_random_detail::fillDefault(std::uint8_t* destination, std::size_t size) noexcept {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     RuntimeServiceSystemRandomSource source;
     return fill(destination, size, source);
 #else
-    // The original service callback is unsupported outside Windows Schannel.
-    // A Linux byte provider does not imply a supported Internet service.
+    // Unsupported platforms retain the original failure behavior.
     (void)destination;
     (void)size;
     return false;

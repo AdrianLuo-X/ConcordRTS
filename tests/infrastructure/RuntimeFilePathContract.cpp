@@ -119,6 +119,27 @@ void checkPaths(const fs::path& output) {
     require(runtimeConfigProjectRoot({}, exeDir) == fs::weakly_canonical(exeRoot), "empty cwd handling changed");
     require(runtimeConfigProjectRoot({}, {}) == fs::current_path(), "no-candidate fallback changed");
     require(runtimeConfigProjectRoot(output / "unmarked", {}) == fs::weakly_canonical(output / "unmarked"), "unmarked fallback changed");
+#if defined(__linux__)
+    const auto deployed = output / fs::path(u8"用户部署 样本");
+    const auto deployedBin = deployed / "bin";
+    const auto standaloneCwd = output / "unmarked";
+    const auto deploymentConfig = fs::path("local_data/runtime_config.ini");
+    fs::create_directories((deployed / deploymentConfig).parent_path());
+    fs::create_directories(deployedBin);
+    require(runtimeConfigProjectRoot(standaloneCwd, deployedBin) == fs::weakly_canonical(standaloneCwd),
+        "a deployment without a configuration must preserve the cwd fallback");
+    write(deployed / deploymentConfig, "[Runtime]\n");
+    require(runtimeConfigProjectRoot(standaloneCwd, deployedBin) == fs::weakly_canonical(deployed),
+        "find the deployed configuration beside bin");
+    require(runtimeConfigProjectRoot(standaloneCwd, deployed) == fs::weakly_canonical(deployed),
+        "find the deployed configuration alongside the executable");
+    require(runtimeConfigProjectRoot(nested, deployedBin) == fs::weakly_canonical(cwdRoot),
+        "the recognized source root still takes priority");
+    fs::create_directories((deployedBin / deploymentConfig).parent_path());
+    write(deployedBin / deploymentConfig, "[Runtime]\n");
+    require(runtimeConfigProjectRoot(standaloneCwd, deployedBin) == fs::weakly_canonical(deployedBin),
+        "the configuration alongside the executable takes priority over the parent");
+#endif
     write(cwdRoot / "Same.MAP", "project");
     write(nested / "Same.MAP", "cwd");
     require(runtimeResolveConfigPath("Same.MAP", cwdRoot, nested) == fs::weakly_canonical(nested / "Same.MAP"), "cwd resource candidate lost priority");

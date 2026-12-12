@@ -9,6 +9,9 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#if defined(__linux__)
+#include <string_view>
+#endif
 
 namespace {
 
@@ -99,6 +102,15 @@ int runService(const std::filesystem::path& configPath) {
 #ifdef _WIN32
 int wmain(int argumentCount, wchar_t* arguments[]) {
     if (argumentCount != 3 || std::wstring(arguments[1]) != L"--config") {
+        std::cerr
+            << "Usage: concord_internet_service --config <absolute-or-relative-path>\n";
+        return 1;
+    }
+    return runService(std::filesystem::path(arguments[2]));
+}
+#elif defined(__linux__)
+int main(int argumentCount, char* arguments[]) {
+    if (argumentCount != 3 || std::string_view(arguments[1]) != "--config") {
         std::cerr
             << "Usage: concord_internet_service --config <absolute-or-relative-path>\n";
         return 1;

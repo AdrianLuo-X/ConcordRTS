@@ -1,4 +1,4 @@
-#include "runtime/menu/RuntimeMainMenuController.h"
+#include "MainMenuControllerTestHost.h"
 #include <algorithm>
 #include <iostream>
 #include <limits>
@@ -9,37 +9,6 @@ static_assert(std::is_same_v<decltype(RuntimeMainMenuController::mousePoint), Ru
 static_assert(!std::is_copy_constructible_v<RuntimeMainMenuController>);
 namespace {
 struct Clock final : RuntimeUiClock { std::uint64_t value=1000; mutable unsigned reads=0; std::uint64_t nowMs() const noexcept override {++reads;return value;} };
-struct Host final : RuntimeMainMenuServices {
-    mutable std::vector<std::string> events;
-    mutable unsigned textReads=0;
-    bool ready=true,save=true,played=true,changed=false,shift=false,captured=false;
-    unsigned warnings=3;int volume=-1;RuntimeConfig saved;
-    std::wstring text(const char* key,const wchar_t* fallback) const override { (void)key;++textReads;return fallback; }
-    std::wstring widen(const std::string& value) const override { return std::wstring(value.begin(),value.end()); }
-    void playSound(const std::string& e) override {events.push_back("sound:"+e);}
-    void stopVideo() override {events.push_back("stop-video");}
-    void stopMusic() override {events.push_back("stop-music");}
-    void setMusicVolumePercent(int v) override {volume=v;events.push_back("volume");}
-    void destroyWindow() override {events.push_back("destroy");}
-    void repaintValidWindow() override {events.push_back("repaint-valid");}
-    void repaintPresentWindow() override {events.push_back("repaint-present");}
-    void repaintEventWindow() override {events.push_back("repaint-event");}
-    void prewarmSkirmish() override {events.push_back("prewarm");}
-    bool skirmishReady() const override {events.push_back("ready");return ready;}
-    bool savePreferences(const RuntimeConfig& c,std::string& error) override {saved=c;events.push_back("save");error=save?"":"owned save failure";return save;}
-    void resizeHost() override {events.push_back("resize");}
-    void startPageMusic() override {events.push_back("start-music");}
-    bool playMovie(const std::filesystem::path& p,std::string& error) override {events.push_back("movie:"+p.generic_string());error=played?"":"owned decode failure";return played;}
-    void prepareMoviePlayback() override {events.push_back("prepare-movie");}
-    void restartMainVideo() override {events.push_back("restart-video");}
-    void focusAndRepaint() override {events.push_back("focus-repaint");}
-    bool pollVideo() override {events.push_back("poll");return changed;}
-    std::size_t warningFrames() const override {return warnings;}
-    void trackMouseLeave() override {events.push_back("track");}
-    void capture() override {captured=true;events.push_back("capture");}
-    void releaseCaptureIfOwned() override {captured=false;events.push_back("release-owned");}
-    bool shiftDown() const override {events.push_back("shift");return shift;}
-};
 unsigned checks=0,failures=0;
 void require(bool v,const char* why){++checks;if(!v){++failures;std::cerr<<"Main controller: "<<why<<"\n";}}
 void idle(RuntimeMainMenuController& s){s.phase=MenuPhase::Idle;s.closing=false;s.pending=MenuAction::None;s.backDirty=false;}
@@ -50,7 +19,7 @@ void complete(RuntimeMainMenuController& s,Clock& clock,MenuAction action) {
 }
 }
 int main(){
- Clock clock;Host h;RuntimeMainMenuController s(h,clock);
+ Clock clock;MainMenuTestHost h;RuntimeMainMenuController s(h,clock);
  require(s.result==RuntimeMainMenuResult::Exit && !s.closing && s.page==MenuPage::Home && s.phase==MenuPhase::SlideIn,"original initial policy defaults");
  require(s.focus==0&&s.hover==-1&&s.pressed==-1&&!s.keyboardTooltip&&!s.mouseVisible,"original input defaults");
  RuntimeConfig config;config.windowWidth=1280;config.windowHeight=720;config.targetFps=120;config.gameSpeed=4;config.musicVolume=145;
