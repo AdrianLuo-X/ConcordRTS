@@ -16,6 +16,12 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-24 · 单位起停和转向测试
+
+新增[地面移动轨迹测试](#ground-motion-trace)。可分别查看步兵、履带车和轮式车的转向、占格、连续位移与停稳时刻，并比较同一路段在平地和矿地上的耗时。
+
+## 更新记录
+
 ### 2026-12-24 · 矿区变化和收入测试
 
 - 新增[矿区长局测试](#mining-balance-check)，对照无人采矿与双矿车开采，记录每批卸货和不同密度的矿格数量。可以从日志重新核算收入、剩余矿量和读档续跑步数。
@@ -636,6 +642,35 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="ground-motion-trace"></a>
+#### 运行地面移动轨迹测试
+
+用[开局计时测试](#skirmish-timing-check)生成的普通生产配置，在 PowerShell 7 中运行以下命令。地图用于加载规则和资源。测试另建平地，逐个放入 E1、MTNK 和 FV，避免其他单位和镜头变化干扰测量。
+
+```powershell
+$folder = New-Item -ItemType Directory -Path ./results/motion-01 -ErrorAction Stop
+$log = Join-Path $folder.FullName 'motion.txt'
+$previous = $env:CONCORD_COMMAND_SMOKE_GROUND_MOTION_TRACE_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_GROUND_MOTION_TRACE_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./maps/duel.map | Out-File -FilePath $log -Encoding utf8 -NoClobber
+    if ($LASTEXITCODE) { throw 'Motion test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_GROUND_MOTION_TRACE_ONLY = $previous
+}
+Select-String -Path $log -Pattern '^Motion summary ', '^Ground motion trace passed'
+```
+
+每个单位在 30 Hz 和 60 Hz 下各跑直行、穿矿、斜行、反向起步、急停后续行和途中掉头六种场景。成功时会列出 36 条摘要。将逻辑步数除以对应的 Hz 即得秒数。
+
+- `cell` 是首次进入相邻逻辑格的时刻，`body` 是单位首次发生连续位移的时刻。每条 `motion,` 记录还列出了朝向和包含子格偏移的位置。
+- `turn` 记录第一次朝向变化。比较 `straight` 与 `turn` 两组数据，可以量出初始朝向相反时多等了多久。
+- `arrival` 表示进入目标格，`rest` 表示移动结束。测试再观察一秒，检查位置和朝向是否保持不变。
+- 比较 `straight` 与 `ore` 的 `crossing`，可看出从第 11 列进入第 18 列的用时差。没有发生的事件记为 `-1`。
 
 <a id="mining-balance-check"></a>
 #### 运行矿区长局测试
