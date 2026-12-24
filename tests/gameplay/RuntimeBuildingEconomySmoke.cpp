@@ -1,7 +1,9 @@
 #include "simulation/economy/RuntimeBuildingEconomy.h"
+#include "simulation/economy/RuntimeBuildingPower.h"
 #include "simulation/production/RuntimeFactoryDeliveryState.h"
 #include "core/io/IniFile.h"
 #include <iostream>
+#include <limits>
 #include <sstream>
 
 int main() {
@@ -9,6 +11,72 @@ int main() {
     const auto check = [&](bool value, const char* description) {
         if (!value) { std::cerr << description << '\n'; ok = false; }
     };
+    // Use absolute hit points, as stored in a live building instance.
+    BuildingType generator;
+    generator.strength = 750;
+    generator.power = 200;
+    WorldObjectInstance plant;
+    const auto supply = [&](int hp, int expected) {
+        plant.health = hp;
+        const int actual = runtimeBuildingPowerOutput(generator, plant);
+        if (actual != expected) {
+            std::cerr << "power at " << hp << '/' << generator.strength
+                      << " nominal=" << generator.power << " delivered=" << actual
+                      << " expected=" << expected << '\n';
+            ok = false;
+        }
+    };
+    supply(750, 200);
+    supply(375, 100);
+    supply(374, 99);
+    supply(382, 101);
+    supply(0, 0);
+    supply(1, 0);
+    supply(751, 200);
+    supply(-1, 200); // Uninitialized map health is not a destroyed building.
+    generator.power = -100;
+    supply(750, -100);
+    supply(374, -100);
+    supply(1, -100);
+    generator.power = 0;
+    supply(375, 0);
+
+    generator.power = 150;
+    generator.infantryAbsorb = true;
+    generator.extraPower = 100;
+    generator.passengers = 5;
+    supply(375, 75);
+    plant.transportPassengerIds = { 21, 22, 23, 24, 25 };
+    supply(375, 325);
+    supply(750, 650);
+    plant.transportPassengerIds.push_back(26);
+    supply(375, 325);
+    plant.transportPassengerIds.clear();
+    generator.infantryAbsorb = false;
+
+    // At a whole-number boundary, quantizing the health fraction first
+    // can differ from dividing the integer product by maximum health.
+    generator.strength = 400;
+    supply(40, 14);
+    generator.power = 200;
+    generator.strength = 100;
+    supply(1, 1);
+    supply(49, 97);
+    supply(50, 100);
+    supply(100, 200);
+    generator.strength = 3;
+    supply(1, 66);
+    generator.power = std::numeric_limits<int>::max();
+    supply(1, 715827882);
+    generator.strength = std::numeric_limits<int>::max();
+    supply(1, 0);
+    supply(49, 48);
+    supply(65536, 65535);
+    supply(generator.strength, generator.power);
+    generator.strength = 0;
+    generator.power = 150;
+    supply(1, 150);
+
     IniFile ini;
     ini.loadFromString("[General]\nRepairRate=.025\nRepairPercent=25%\nRepairStep=8\nRefundPercent=40%\n"
         "BallisticScatter=2\nTurboBoost=2.5\nOpenToppedRangeBonus=3\nOpenToppedDamageMultiplier=1.4\n"

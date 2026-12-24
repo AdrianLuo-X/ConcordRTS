@@ -7,10 +7,10 @@
 #include <string>
 #include <vector>
 
-// Bump for incompatible gameplay as well as wire changes. Version 160 persists
-// the automatic factory-rally order origin in player-command state.
+// Bump for incompatible gameplay as well as wire changes. Version 161
+// accounts for generator damage when simulating power and production.
 inline constexpr std::uint16_t
-    runtimeMultiplayerCompatibilityManifestVersion = 160U;
+    runtimeMultiplayerCompatibilityManifestVersion = 161U;
 inline constexpr std::uint16_t
     runtimeMultiplayerContentFingerprintVersion = 1U;
 inline constexpr std::size_t

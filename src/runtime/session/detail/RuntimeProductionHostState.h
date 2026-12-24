@@ -176,6 +176,8 @@ struct RuntimeGameSessionState {
         computerAiByOwner;
     std::map<std::string, RuntimeComputerMiningState> computerMiningByOwner;
     std::unordered_map<int, int> repairingStructureTicks;
+    // A paid repair can land after the last grid update of this tick.
+    std::map<int, int> generatorHealthAtLastGridUpdate;
     bool initialOreFieldsSeeded = false;
     int initialOreCellsSeeded = 0;
     int initialOreCellsDensified = 0;

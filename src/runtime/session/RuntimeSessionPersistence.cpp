@@ -6341,6 +6341,39 @@ bool materializeRuntimeLoadStateFromIni(
             std::max(0, parseRuntimeIntOrDefault(tokens[1], 0));
     }
 
+    // Older saves have no intermediate sample. When present it describes
+    // only the health used by the grid, never an alternate live health.
+    state.generatorHealthAtLastGridUpdate.clear();
+    int sampleCount = 0;
+    if (!parseRuntimeInt(ini.getValue("Repairs", "GridSampleCount", "0"), sampleCount)
+        || sampleCount < 0
+        || static_cast<std::size_t>(sampleCount) > state.world.getObjects().size()) {
+        errorMessage = "invalid repair grid sample count";
+        return false;
+    }
+    for (int i = 0; i < sampleCount; ++i) {
+        const auto fields = splitRuntimeSaveFields(
+            ini.getValue("Repairs", "GridSample" + std::to_string(i), ""));
+        int id = -1;
+        int hp = 0;
+        if (fields.size() != 2 || !parseRuntimeInt(fields[0], id)
+            || !parseRuntimeInt(fields[1], hp) || id < 0 || hp <= 0) {
+            errorMessage = "invalid repair grid sample";
+            return false;
+        }
+        const auto* obj = findObjectById(state, id);
+        const auto* type = obj && obj->alive && obj->kind == WorldObjectKind::Structure
+            ? findRuntimeBuildingTypeById(state.rules, obj->type) : nullptr;
+        if (!type || !type->repairable || !type->clickRepairable
+            || obj->health > type->strength || hp >= obj->health
+            || obj->health - hp > state.rules.getSpecialMechanismRules().repairStep
+            || runtimeBuildingPowerAtHealth(*type, *obj, hp) >= runtimeBuildingPowerOutput(*type, *obj)
+            || !state.generatorHealthAtLastGridUpdate.emplace(id, hp).second) {
+            errorMessage = "inconsistent generator repair grid sample";
+            return false;
+        }
+    }
+
     state.selectedObjectIds.clear();
     state.parasiteReselectAfterLimboObjectIds.clear();
     state.leftPointer.active = false;
@@ -6393,7 +6426,7 @@ bool materializeRuntimeLoadStateFromIni(
     state.aircraftServices = std::move(validatedAircraftServiceState);
     state.aircraftServicesInitialized = true;
     state.magBeams = std::move(validatedMagBeams);
-    rebuildRuntimeEconomyPower(state);
+    rebuildRuntimeEconomyPower(state, true);
     snapRuntimeSidebarPowerAnimation(state);
     snapRuntimeCreditAudio(state);
     initializeRuntimeNavigation(state);
@@ -7069,6 +7102,7 @@ void commitRuntimeLoadedState(
     RUNTIME_LOAD_SWAP(slaveMinerRegenTicks);
     RUNTIME_LOAD_SWAP(gattlingWeaponTimers);
     RUNTIME_LOAD_SWAP(repairingStructureTicks);
+    RUNTIME_LOAD_SWAP(generatorHealthAtLastGridUpdate);
 
     RUNTIME_LOAD_SWAP(attackApproachCache);
     RUNTIME_LOAD_SWAP(pathFailureCache);
@@ -9092,6 +9126,7 @@ void commitRuntimeMultiplayerSnapshotAuthority(
     RUNTIME_MP_SNAPSHOT_SWAP(slaveMinerRegenTicks);
     RUNTIME_MP_SNAPSHOT_SWAP(gattlingWeaponTimers);
     RUNTIME_MP_SNAPSHOT_SWAP(repairingStructureTicks);
+    RUNTIME_MP_SNAPSHOT_SWAP(generatorHealthAtLastGridUpdate);
     RUNTIME_MP_SNAPSHOT_SWAP(attackApproachCache);
     RUNTIME_MP_SNAPSHOT_SWAP(pathFailureCache);
     RUNTIME_MP_SNAPSHOT_SWAP(tickOccupancyCacheTick);

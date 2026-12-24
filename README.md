@@ -16,6 +16,11 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-24 · 受损发电与维修读档
+
+- 发电建筑受损后按生命比例供电，反应炉先计入已进驻乘员的加成。耗电建筑受损时仍按原值用电。
+- 修复维修当步读档导致雷达和防空提前恢复的问题。新增[电力与生产测试](#power-grid-check)，分别检查普通和无冷却模式。联机各端请使用相同的模拟版本。
+
 ### 2026-12-24 · 遭遇战开局计时测试
 
 - 新增[开局计时测试](#skirmish-timing-check)。在三档速度下分别检查普通和无冷却生产，记录下单、首次扣款、付款完毕和实际交付。两种模式各重复两次，12 局共 36 个订单，同一模式的逻辑事件一致。
@@ -623,6 +628,33 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="power-grid-check"></a>
+#### 运行电力与生产测试
+
+沿用开局计时测试的资源与地图要求。使用未改动的电厂、雷达、防空和维修规则，并为结果指定新目录。
+
+```powershell
+./tests/gameplay/Run-SkirmishProductionTiming.ps1 `
+    -Runtime ./bin/concord_runtime.exe `
+    -ResourceRoot ./game-data `
+    -LocalDataRoot ./local_data `
+    -Map ./maps/duel.map `
+    -OutputDirectory ./results/power-01 `
+    -PowerGrid
+```
+
+脚本固定速度 3，分别关闭和开启无冷却。每局由基地车展开后购买并放置电厂。测试将雷达和防空订单预置为可放置，再实际放置并等到展开结束。两座设施各耗电 50。
+
+| 观测时点 | 电厂生命 | 供电 | 雷达和防空 |
+| --- | ---: | ---: | --- |
+| 满血 | 750 | 200 | 开启 |
+| 第一次受损后重算 | 375 | 100 | 开启 |
+| 再损失 1 点后重算 | 374 | 99 | 关闭 |
+| 维修生效，供电尚未重算 | 382 | 99 | 关闭 |
+| 下一次供电重算 | 382 | 101 | 开启 |
+
+在 `grid.csv` 中，`instant` 为 0 表示普通生产，为 1 表示无冷却。先对比 `repaired` 与 `loaded-file`，再对比 `restored` 与 `first-after-repair-load`。每对记录的步号、电量、设施状态、余额和队列摘要应相同。普通生产还会核对停电前已在建的订单和停电后新下的订单。每局的维修存档保存在该局的 `grid/repair.ini`。
 
 ### 主战局呈现后端
 

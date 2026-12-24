@@ -21,16 +21,39 @@ inline int runtimeBuildingAbsorbedCount(
         : 0;
 }
 
-inline int runtimeBuildingPowerOutput(
+inline int runtimeBuildingPowerAtHealth(
     const BuildingType& building,
-    const WorldObjectInstance& object
+    const WorldObjectInstance& object,
+    int health
 ) {
     const int count = runtimeBuildingAbsorbedCount(building, object);
     const std::int64_t power = static_cast<std::int64_t>(building.power)
         + static_cast<std::int64_t>(building.extraPower)
             * static_cast<std::int64_t>(count);
-    return static_cast<int>(std::clamp<std::int64_t>(power,
+    const int rated = static_cast<int>(std::clamp<std::int64_t>(power,
         std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    // Drains stay constant. Missing health or strength has no usable ratio.
+    if (rated <= 0 || health < 0 || building.strength <= 0
+        || health >= building.strength) {
+        return rated;
+    }
+
+    // Truncate the health fraction before applying it to combined output.
+    // Two 32-bit limbs keep a full 64 fractional bits without depending on
+    // the host floating-point mode or a compiler-specific wide integer.
+    const auto strength = static_cast<std::uint64_t>(building.strength);
+    const auto scaled = static_cast<std::uint64_t>(health) << 32;
+    const auto high = scaled / strength;
+    const auto low = ((scaled % strength) << 32) / strength;
+    const auto amount = static_cast<std::uint64_t>(rated);
+    return static_cast<int>((high * amount + ((low * amount) >> 32)) >> 32);
+}
+
+inline int runtimeBuildingPowerOutput(
+    const BuildingType& building,
+    const WorldObjectInstance& object
+) {
+    return runtimeBuildingPowerAtHealth(building, object, object.health);
 }
 
 inline bool runtimeBuildingPowerAnimationVisible(

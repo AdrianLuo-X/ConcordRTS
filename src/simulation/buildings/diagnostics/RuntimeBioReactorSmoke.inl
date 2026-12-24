@@ -63,9 +63,12 @@ bool runRuntimeBioReactorSmokeProbe(RuntimeWindowState& live, std::string& error
     probe.world.accessObjects() = {reactor, infantry, consumer};
     initializeRuntimeNavigation(probe);
     rebuildRuntimeEconomyPower(probe);
-    const auto powerMatches = [&](int count) {
+    const auto powerMatches = [&](int count, bool damaged = false) {
         const auto* host = findObjectById(probe, 1);
-        const int expected = 150 + count * 100;
+        if (!host || count < 0 || count > 5 || stock->strength != 700
+            || host->health != (damaged ? 349 : 700)) return false;
+        constexpr std::array<int, 6> damagedOutput{74, 124, 174, 224, 274, 324};
+        const int expected = damaged ? damagedOutput[count] : 150 + count * 100;
         const auto pips = runtimeCargoPipDisplayForObject(probe, *host);
         return probe.economy.powerProduced == expected
             && runtimeBuildingPowerOutput(*stock, *host) == expected
@@ -233,7 +236,7 @@ bool runRuntimeBioReactorSmokeProbe(RuntimeWindowState& live, std::string& error
         for (int count = 0; count <= 5; ++count) {
             host->transportPassengerIds.assign(fullManifest.begin(), fullManifest.begin() + count);
             rebuildRuntimeEconomyPower(probe);
-            if (!powerMatches(count)) return fail("visual level disagreed with generated power / count");
+            if (!powerMatches(count, damaged)) return fail("visual level disagreed with generated power / count");
             const std::string image = count == 5
                 ? (damaged ? "YAPOWR_BD" : "YAPOWR_B") : (damaged ? "YAPOWR_AD" : "YAPOWR_A");
             const std::string name = std::string(damaged ? "damaged-level-" : "level-") + std::to_string(count);

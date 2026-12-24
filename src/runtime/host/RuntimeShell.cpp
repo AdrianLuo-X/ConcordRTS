@@ -59287,6 +59287,7 @@ bool runRuntimeNeutralBuildingPaletteRenderContractCheck(
 #include "simulation/abilities/chrono/diagnostics/RuntimeChronoEffectsSmoke.inl"
 #include "ui/selection/diagnostics/RuntimeTanyaSelectionSmoke.inl"
 #include "simulation/abilities/psionic/diagnostics/RuntimeMirageDisguiseSmoke.inl"
+#include "simulation/economy/diagnostics/RuntimeDamagedPowerSmoke.inl"
 #include "simulation/production/diagnostics/RuntimeSkirmishProductionTimingSmoke.inl"
 #include "simulation/production/diagnostics/RuntimeNoCooldownSmoke.inl"
 #include "simulation/scenarios/diagnostics/RuntimeOfflineGameplaySmoke.inl"
@@ -61055,6 +61056,14 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
         storage->config = config;
         return storage;
     };
+    if (std::getenv("CONCORD_COMMAND_SMOKE_DAMAGED_POWER_ONLY")) {
+        std::string error;
+        if (!runRuntimeDamagedPowerSmoke(makeProductionProbe, error)) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        return 0;
+    }
     if (std::getenv("CONCORD_COMMAND_SMOKE_OPENING_TIMING_ONLY")) {
         auto storage = makeProductionProbe();
         std::string error;

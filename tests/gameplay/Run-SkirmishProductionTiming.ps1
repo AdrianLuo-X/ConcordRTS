@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$ResourceRoot,
     [Parameter(Mandatory)][string]$LocalDataRoot,
     [Parameter(Mandatory)][string]$Map,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$PowerGrid
 )
 
 # The runtime only loads this diagnostic in command smoke mode. Supply a
@@ -24,9 +25,11 @@ $mapHash = (Get-FileHash -LiteralPath $scenario -Algorithm SHA256).Hash
 $summary = [Collections.Generic.List[object]]::new()
 $reference = @{}
 
+$speeds = if ($PowerGrid) { 3 } else { 1,3,5 }
+$repeats = if ($PowerGrid) { 1 } else { 1,2 }
 foreach ($fast in 'no','yes') {
-    foreach ($speed in 1,3,5) {
-        foreach ($repeat in 1,2) {
+    foreach ($speed in $speeds) {
+        foreach ($repeat in $repeats) {
             $tag = "speed-$speed-instant-$fast-run-$repeat"
             $dir = [IO.Directory]::CreateDirectory((Join-Path $samples $tag)).FullName
             $settings = @"
@@ -67,7 +70,15 @@ NoCooldown=$fast
                     [void]$start.Environment.Remove($key)
                 }
             }
-            $start.Environment['CONCORD_COMMAND_SMOKE_OPENING_TIMING_ONLY'] = '1'
+            $temp = [IO.Directory]::CreateDirectory((Join-Path $dir 'temp')).FullName
+            $start.Environment['TEMP'] = $temp
+            $start.Environment['TMP'] = $temp
+            if ($PowerGrid) {
+                $start.Environment['CONCORD_COMMAND_SMOKE_DAMAGED_POWER_ONLY'] = '1'
+                $start.Environment['CONCORD_POWER_GRID_OUTPUT'] = 'grid'
+            } else {
+                $start.Environment['CONCORD_COMMAND_SMOKE_OPENING_TIMING_ONLY'] = '1'
+            }
             foreach ($arg in '--command-smoke-test','--config','.\session.ini',
                 '--resource-root',$resources,'--local-data-root',$data,'--map',$scenario) {
                 $start.ArgumentList.Add($arg)
@@ -88,6 +99,28 @@ NoCooldown=$fast
             if ($status -ne 0) { throw "$tag exited with $status" }
             $lines = $text -split '\r?\n'
             $instant = [int]($fast -eq 'yes')
+            if ($PowerGrid) {
+                $expected = 'full','hit-half','balance','hit-low','low','first','repaired',
+                    'loaded-repair','loaded-file','restored','first-after-repair-load','sold'
+                $rows = @($lines -cmatch '^Grid phase=')
+                if ($rows.Count -ne $expected.Count -or
+                    @($lines -cmatch "^Grid passed .* instant=$instant$").Count -ne 1 -or
+                    @($lines -cmatch '^Separate grids passed: ').Count -ne 1 -or
+                    !(Test-Path -LiteralPath (Join-Path $dir 'grid/repair.ini') -PathType Leaf)) {
+                    throw "Incomplete power grid result in $tag"
+                }
+                for ($i = 0; $i -lt $rows.Count; ++$i) {
+                    $fields = [ordered]@{ instant = $instant }
+                    foreach ($pair in ($rows[$i] -split ' ' | Select-Object -Skip 1)) {
+                        $key, $value = $pair -split '=', 2
+                        $fields[$key] = $value
+                    }
+                    if ($fields.phase -cne $expected[$i]) { throw "Unexpected grid phase in $tag" }
+                    $summary.Add([PSCustomObject]$fields)
+                }
+                Write-Output "$tag power grid passed"
+                continue
+            }
             $orders = @($lines -cmatch '^Order item=')
             if ($orders.Count -ne 3 -or @($lines -cmatch '^Placement item=').Count -ne 2 -or
                 @($lines -cmatch '^Delivery item=E1 ').Count -ne 1 -or
@@ -118,6 +151,11 @@ if ($programHash -ne (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash
     $mapHash -ne (Get-FileHash -LiteralPath $scenario -Algorithm SHA256).Hash) {
     throw 'Program or map changed during sampling.'
 }
-$summary | Export-Csv -LiteralPath (Join-Path $out 'orders.csv') -NoTypeInformation -Encoding utf8
+$table = if ($PowerGrid) { 'grid.csv' } else { 'orders.csv' }
+$summary | Export-Csv -LiteralPath (Join-Path $out $table) -NoTypeInformation -Encoding utf8
 [IO.File]::WriteAllText((Join-Path $out 'inputs.txt'), "runtime=$programHash`nmap=$mapHash`n")
-Write-Output "Opening timing passed: 12 games, $($summary.Count) orders."
+if ($PowerGrid) {
+    Write-Output "Power grid passed in both modes with $($summary.Count) observations."
+} else {
+    Write-Output "Opening timing passed: 12 games, $($summary.Count) orders."
+}

@@ -16,6 +16,16 @@ bool runRuntimeGapPowerSmokeProbe(RuntimeWindowState& live, std::string& error) 
         TerrainCell cell; cell.x=x; cell.y=y; cell.cellIndex512=runtimeCellKey(x,y);
         cell.tileIndex=0; s.world.accessTerrainCells().push_back(cell);
     }
+    // The synthetic field is empty. Keep the original wall identities in
+    // its save projection so each absent wall round-trips as destroyed.
+    if (!resetRuntimeOverlayWallsForSavedProjection(s, error)) return fail(error);
+    std::vector<int> clearedWallCells;
+    for (auto& cell : s.world.accessTerrainCells()) {
+        if (cell.overlayWall.health < 0) continue;
+        clearedWallCells.push_back(runtimeCellKey(cell.x, cell.y));
+        cell.overlayWall.health = 0;
+        clearRuntimeOverlayWallSprite(cell);
+    }
     int nextId=1;
     const auto add=[&](const std::string& type,int x,int y) {
         WorldObjectInstance object; object.instanceId=nextId++; object.kind=WorldObjectKind::Structure;
@@ -98,6 +108,16 @@ bool runRuntimeGapPowerSmokeProbe(RuntimeWindowState& live, std::string& error) 
     if (!ini.loadFromString(saved.str())) return fail("save parse");
     auto loaded=std::make_unique<RuntimeWindowState>(); seedRuntimeLoadScratch(*loaded,s,false);
     if (!materializeRuntimeLoadStateFromIni(*loaded,ini,error)) return fail("reload: "+error);
+    std::vector<int> loadedWallCells;
+    for (const auto& cell : loaded->world.getTerrainCells()) {
+        if (cell.overlayWall.health < 0) continue;
+        if (cell.overlayWall.health != 0 || cell.hasOverlay)
+            return fail("a wall reappeared in the empty field");
+        loadedWallCells.push_back(runtimeCellKey(cell.x, cell.y));
+    }
+    std::sort(clearedWallCells.begin(), clearedWallCells.end());
+    std::sort(loadedWallCells.begin(), loadedWallCells.end());
+    if (clearedWallCells != loadedWallCells) return fail("wall identity round-trip");
     snapRuntimeSidebarPowerAnimation(*loaded);
     if (!check(*loaded,true) || !capture(*loaded,"loaded",800,600)) return fail("loaded power bar");
     std::string legacyContracts;

@@ -8206,6 +8206,12 @@ bool writeRuntimeStateToStream(
                    << "\n";
             ++repairIndex;
         }
+        if (!state.generatorHealthAtLastGridUpdate.empty()) {
+            output << "GridSampleCount=" << state.generatorHealthAtLastGridUpdate.size() << "\n";
+            int sampleIndex = 0;
+            for (const auto& [id, hp] : state.generatorHealthAtLastGridUpdate)
+                output << "GridSample" << sampleIndex++ << "=" << id << "|" << hp << "\n";
+        }
 
         const std::vector<std::string> visionOwners =
             state.visionEnabled
@@ -11535,6 +11541,10 @@ std::uint64_t runtimeWorldSimulationHash(
     if (trace) trace->emplace_back("block-17-line-486", hash);
     mixSortedIntMap(state.slaveMinerRegenTicks);
     mixSortedIntMap(state.repairingStructureTicks);
+    if (!state.generatorHealthAtLastGridUpdate.empty()) {
+        runtimeStableHashMixString(hash, "RepairGridSample/1");
+        mixSortedIntMap(state.generatorHealthAtLastGridUpdate);
+    }
     mixSortedIntMap(state.gattlingWeaponTimers);
     state.parasiteStunUntilTickByObject.mixAuthorityHash(hash);
 
@@ -13712,6 +13722,7 @@ void seedRuntimeOwnerTransitionScratch(
     scratch.pendingTransportTargets = live.pendingTransportTargets;
     scratch.pendingTimedBombIntents = live.pendingTimedBombIntents;
     scratch.repairingStructureTicks = live.repairingStructureTicks;
+    scratch.generatorHealthAtLastGridUpdate = live.generatorHealthAtLastGridUpdate;
     scratch.selectedObjectIds = live.selectedObjectIds;
     scratch.parasiteReselectAfterLimboObjectIds =
         live.parasiteReselectAfterLimboObjectIds;
@@ -13878,6 +13889,7 @@ void commitRuntimeOwnerTransitionScratch(
     RUNTIME_OWNER_TRANSITION_SWAP(pendingTransportTargets);
     RUNTIME_OWNER_TRANSITION_SWAP(pendingTimedBombIntents);
     RUNTIME_OWNER_TRANSITION_SWAP(repairingStructureTicks);
+    RUNTIME_OWNER_TRANSITION_SWAP(generatorHealthAtLastGridUpdate);
     RUNTIME_OWNER_TRANSITION_SWAP(selectedObjectIds);
     RUNTIME_OWNER_TRANSITION_SWAP(parasiteReselectAfterLimboObjectIds);
     RUNTIME_OWNER_TRANSITION_SWAP(pathTerrainCache);
@@ -14507,6 +14519,7 @@ RuntimeOwnerTransitionBatchResult applyRuntimeOwnerTransitionBatch(
                 clearRuntimeRenderPosition(object);
                 eraseRuntimeBehavior(scratch, object.instanceId);
                 scratch.repairingStructureTicks.erase(object.instanceId);
+                scratch.generatorHealthAtLastGridUpdate.erase(object.instanceId);
             }
         }
         scratch.specialMechanisms = std::move(previewSpecial);
@@ -14612,6 +14625,7 @@ RuntimeOwnerTransitionBatchResult applyRuntimeOwnerTransitionBatch(
                 }
             }
             scratch.repairingStructureTicks.erase(objectId);
+            scratch.generatorHealthAtLastGridUpdate.erase(objectId);
         }
         for (int objectId : cancelledActors) {
             // Repair actions above have already replaced the actor's old
@@ -18918,7 +18932,13 @@ bool advanceRuntimeStructureRepairs(RuntimeProductionHostState& state) {
         }
         repairTick = 0;
         spendRuntimeCredits(state, charge.cost);
+        const int before = object->health;
         object->health = std::min(maxHealth, object->health + charge.healed);
+        if (state.runtimePowerStateObserved
+            && runtimeBuildingPowerAtHealth(*building, *object, before)
+            < runtimeBuildingPowerOutput(*building, *object)) {
+            state.generatorHealthAtLastGridUpdate.insert_or_assign(objectId, before);
+        }
         state.economy.status =
             "repairing " + object->type
             + " hp " + std::to_string(object->health)
@@ -22801,6 +22821,7 @@ void seedRuntimeGrindingTransactionScratch(
     scratch.slaveMinerRegenTicks = live.slaveMinerRegenTicks;
     scratch.gattlingWeaponTimers = live.gattlingWeaponTimers;
     scratch.repairingStructureTicks = live.repairingStructureTicks;
+    scratch.generatorHealthAtLastGridUpdate = live.generatorHealthAtLastGridUpdate;
     scratch.runtimeUnitFeedbackCooldownUntilTick =
         live.runtimeUnitFeedbackCooldownUntilTick;
 
@@ -22892,6 +22913,7 @@ void commitRuntimeGrindingTransactionScratch(
     RUNTIME_GRINDING_SWAP(slaveMinerRegenTicks);
     RUNTIME_GRINDING_SWAP(gattlingWeaponTimers);
     RUNTIME_GRINDING_SWAP(repairingStructureTicks);
+    RUNTIME_GRINDING_SWAP(generatorHealthAtLastGridUpdate);
     RUNTIME_GRINDING_SWAP(runtimeUnitFeedbackCooldownUntilTick);
 
     RUNTIME_GRINDING_SWAP(pathTerrainCache);
@@ -24689,6 +24711,7 @@ RuntimeObjectExitResult finalizeRuntimeObjectExit(
     removeRuntimeSelection(state, request.objectId);
     state.parasiteReselectAfterLimboObjectIds.erase(request.objectId);
     state.repairingStructureTicks.erase(request.objectId);
+    state.generatorHealthAtLastGridUpdate.erase(request.objectId);
     state.harvesterTasks.erase(request.objectId);
     if (destroyed) {
         const auto workerTask = state.slaveMinerTasks.find(request.objectId);

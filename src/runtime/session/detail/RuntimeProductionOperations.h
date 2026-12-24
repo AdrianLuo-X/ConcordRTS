@@ -3883,7 +3883,8 @@ void refreshRuntimeEconomyMetricsForOwner(
 
 void refreshRuntimeEconomyMetricsForCurrentOwner(RuntimeGameSessionState& state);
 
-void rebuildRuntimeEconomyPower(RuntimeProductionHostState& state);
+void rebuildRuntimeEconomyPower(RuntimeProductionHostState& state,
+    bool restoreRepairSample = false);
 
 void initializeRuntimeLocalProductionLanes(RuntimeEconomyState& economy);
 

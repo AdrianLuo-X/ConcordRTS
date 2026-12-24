@@ -1106,13 +1106,15 @@ void refreshRuntimeEconomyMetricsForCurrentOwner(RuntimeGameSessionState& state)
     refreshRuntimeEconomyMetricsForOwner(state, state.economy);
 }
 
-void rebuildRuntimeEconomyPower(RuntimeProductionHostState& state) {
+void rebuildRuntimeEconomyPower(RuntimeProductionHostState& state,
+    bool restoreRepairSample) {
     RuntimePerfTraceScope trace("rebuildRuntimeEconomyPower", state.tick);
     if (state.remoteHumanHouseScopeActive) {
         refreshRuntimeEconomyMetricsForCurrentOwner(state);
         (void)refreshRuntimeFactoryPlantCatalog(state);
         return;
     }
+    if (!restoreRepairSample) state.generatorHealthAtLastGridUpdate.clear();
     struct OwnerPowerGrid {
         int produced = 0;
         int used = 0;
@@ -1137,7 +1139,13 @@ void rebuildRuntimeEconomyPower(RuntimeProductionHostState& state) {
                 continue;
             }
             OwnerPowerGrid& grid = gridsByOwner[owner];
-            const int power = runtimeBuildingPowerOutput(*building, object);
+            int sampledHealth = object.health;
+            if (restoreRepairSample) {
+                const auto found = state.generatorHealthAtLastGridUpdate.find(object.instanceId);
+                if (found != state.generatorHealthAtLastGridUpdate.end())
+                    sampledHealth = found->second;
+            }
+            const int power = runtimeBuildingPowerAtHealth(*building, object, sampledHealth);
             if (power >= 0) {
                 grid.produced += power;
             } else {

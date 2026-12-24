@@ -567,6 +567,14 @@ void mixRuntimeComputerMiningHash(
 
 保存使用原 `[ComputerMining]`、Schema 1 和 owner 排序。读取限制 `Count` 在 0 至 10000，先校验候选状态再提交；缺少该段时成功清空输出，失败时保留原输出状态。字段解析和错误文本沿用实现。哈希函数向调用方已有种子加入原贡献；空 map 不改变种子。完整存档格式编排和其他保存段仍由宿主负责。
 
+## 发电与维修采样
+
+[RuntimeBuildingPower.h](src/simulation/economy/RuntimeBuildingPower.h) 的 `runtimeBuildingPowerOutput(building, object)` 使用建筑当前生命。正向输出先合并实际乘员加成，再按生命比例折算。负值代表耗电，维持额定值。生命未初始化或规则没有有效耐久时沿用额定值。
+
+`runtimeBuildingPowerAtHealth(building, object, health)` 允许按已采样的生命计算发电，不修改世界对象。普通电网刷新会丢弃旧采样。若维修已改变发电但本步的电网刷新已经结束，存档在 `[Repairs]` 中用可选的 `GridSampleCount` 和从零编号的 `GridSampleN` 保存对象编号与采样生命。读取时检查对象、可维修性、生命范围、单次维修上限和重复编号。没有这些字段的旧存档按载入时的生命重算。
+
+联机兼容清单版本为 161，回放模拟标识为 `ConcordRTS/ReplaySimulation/46`。回放封包版本仍为 1。
+
 ## 经济与生产固定步
 
 [RuntimeEconomyFixedStep.h](src/simulation/economy/RuntimeEconomyFixedStep.h) 提供余额存入、储矿价值缩放、扣款和每户收入处理：
