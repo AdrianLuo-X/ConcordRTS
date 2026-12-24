@@ -59287,6 +59287,7 @@ bool runRuntimeNeutralBuildingPaletteRenderContractCheck(
 #include "simulation/abilities/chrono/diagnostics/RuntimeChronoEffectsSmoke.inl"
 #include "ui/selection/diagnostics/RuntimeTanyaSelectionSmoke.inl"
 #include "simulation/abilities/psionic/diagnostics/RuntimeMirageDisguiseSmoke.inl"
+#include "simulation/production/diagnostics/RuntimeSkirmishProductionTimingSmoke.inl"
 #include "simulation/production/diagnostics/RuntimeNoCooldownSmoke.inl"
 #include "simulation/scenarios/diagnostics/RuntimeOfflineGameplaySmoke.inl"
 
@@ -61049,9 +61050,24 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
         if (!runRuntimeAirportLossSmoke(config,error)) { std::cerr<<error<<'\n';return 1; }
         return 0;
     }
+    const auto makeProductionProbe = [&config]() {
+        auto storage = std::make_unique<RuntimeWindowState>();
+        storage->config = config;
+        return storage;
+    };
+    if (std::getenv("CONCORD_COMMAND_SMOKE_OPENING_TIMING_ONLY")) {
+        auto storage = makeProductionProbe();
+        std::string error;
+        if (!runRuntimeSkirmishProductionTimingSmoke(*storage, error)) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        return 0;
+    }
     if (std::getenv("CONCORD_COMMAND_SMOKE_AIRPORT_CONTRACTS_ONLY")) {
         std::string error;
-        auto storage=std::make_unique<RuntimeWindowState>();auto& state=*storage;state.config=config;
+        auto storage = makeProductionProbe();
+        auto& state = *storage;
         state.report=buildRuntimeStartupReport(config,&state.world,&state.theater,&state.art,&state.rules,&state.mapFacts);
         if (!state.report.success||!runRuntimeAircraftProductionHostSmokeProbe(error)
             ||!runRuntimeObjectExitContractSmokeProbe(state.rules,error)) { std::cerr<<error<<'\n';return 1; }

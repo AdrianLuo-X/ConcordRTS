@@ -16,6 +16,10 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-24 · 遭遇战开局计时测试
+
+- 新增[开局计时测试](#skirmish-timing-check)。在三档速度下分别检查普通和无冷却生产，记录下单、首次扣款、付款完毕和实际交付。两种模式各重复两次，12 局共 36 个订单，同一模式的逻辑事件一致。
+
 ### 2026-12-24 · 遭遇战开局与生产计时
 
 - 增加[遭遇战对照方法](#skirmish-comparison)，列出开局条件、事件记录格式，以及无冷却和侧栏生产速率分别影响的环节。
@@ -598,6 +602,27 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `[Runtime]` 中的 `FixedTickHz` 表示名义模拟频率。用步数差除以该值可得模拟秒数。有限速档的[时钟](src/runtime/timing/RuntimeGameSpeedTiming.h)另有 1.5 倍节奏系数，最高档无等待。渲染帧率不能换算成扣费时刻。
 - [无冷却资格](src/runtime/session/RuntimeSessionWorld.cpp)限离线遭遇战的本地玩家。即时生产仍要满足工厂、有效速率和付款条件。电脑、战役与联机单独记录。
 - 关闭无冷却后，[侧栏速率](src/runtime/session/RuntimeSessionFeedback.cpp)仍按[类别](src/runtime/session/detail/RuntimeProductionOperations.h)调整，建筑和防御乘 16，单位乘 8。倍率作用于速率，实际时长还取决于队列、资金、供电与取整。可以沿[生产队列](src/simulation/production/RuntimeProductionLanes.cpp)核对每次付款和完成条件。
+
+<a id="skirmish-timing-check"></a>
+#### 运行开局计时测试
+
+使用含此诊断入口的 Windows 程序和 PowerShell 7。准备自己有权使用的资源、本地数据和一张标准双起点遭遇战地图。把示例中的相对路径换成自己的路径，输出目录须尚未创建。
+
+```powershell
+./tests/gameplay/Run-SkirmishProductionTiming.ps1 `
+    -Runtime ./bin/concord_runtime.exe `
+    -ResourceRoot ./game-data `
+    -LocalDataRoot ./local_data `
+    -Map ./maps/duel.map `
+    -OutputDirectory ./results/opening-01
+```
+
+脚本为每局单独写入设置，固定美国与中等难度苏俄电脑的起点，双方初始资金各 10,000。测试要求电厂、兵营和步兵的造价分别为 800、500 和 200，基地附近能放置建筑，兵营可正常出兵。规则覆盖或地形不满足条件时，先看对应局的输出。
+
+- 每档速度 1、3、5 分别以无冷却关闭、开启各运行两局。每局展开基地车，依次建电厂、兵营，再训练一名步兵，最终余额应为 8,500。
+- `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
+- `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
+- `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
 
 ### 主战局呈现后端
 

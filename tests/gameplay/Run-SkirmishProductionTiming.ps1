@@ -1,0 +1,123 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Runtime,
+    [Parameter(Mandatory)][string]$ResourceRoot,
+    [Parameter(Mandatory)][string]$LocalDataRoot,
+    [Parameter(Mandatory)][string]$Map,
+    [Parameter(Mandatory)][string]$OutputDirectory
+)
+
+# The runtime only loads this diagnostic in command smoke mode. Supply a
+# writable new directory so that an interrupted run and its logs survive.
+$ErrorActionPreference = 'Stop'
+$program = (Get-Item -LiteralPath $Runtime -ErrorAction Stop).FullName
+$resources = (Get-Item -LiteralPath $ResourceRoot -ErrorAction Stop).FullName
+$data = (Get-Item -LiteralPath $LocalDataRoot -ErrorAction Stop).FullName
+$scenario = (Get-Item -LiteralPath $Map -ErrorAction Stop).FullName
+$out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+if (Test-Path -LiteralPath $out) { throw 'Use a new output directory.' }
+$logs = [IO.Directory]::CreateDirectory((Join-Path $out 'logs')).FullName
+$samples = [IO.Directory]::CreateDirectory((Join-Path $out 'samples')).FullName
+$programHash = (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash
+$mapHash = (Get-FileHash -LiteralPath $scenario -Algorithm SHA256).Hash
+$summary = [Collections.Generic.List[object]]::new()
+$reference = @{}
+
+foreach ($fast in 'no','yes') {
+    foreach ($speed in 1,3,5) {
+        foreach ($repeat in 1,2) {
+            $tag = "speed-$speed-instant-$fast-run-$repeat"
+            $dir = [IO.Directory]::CreateDirectory((Join-Path $samples $tag)).FullName
+            $settings = @"
+[Runtime]
+ModRoot=
+FixedTickHz=30
+TargetFps=60
+WindowWidth=1024
+WindowHeight=768
+ShowMainMenu=no
+[Skirmish]
+ShowSetup=no
+GameMode=Battle
+Country=Americans
+Color=Gold
+Credits=10000
+UnitCount=0
+TechLevel=10
+GameSpeed=$speed
+ComputerAI=yes
+Superweapons=no
+BuildOffAlly=no
+ShortGame=yes
+MCVRepacks=yes
+Crates=no
+NoCooldown=$fast
+"@
+            [IO.File]::WriteAllText((Join-Path $dir 'session.ini'), $settings, [Text.Encoding]::ASCII)
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $program
+            $start.WorkingDirectory = $dir
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardError = $true
+            $start.RedirectStandardOutput = $true
+            foreach ($key in @($start.Environment.Keys)) {
+                if ($key -like 'CONCORD_COMMAND_SMOKE_*') {
+                    [void]$start.Environment.Remove($key)
+                }
+            }
+            $start.Environment['CONCORD_COMMAND_SMOKE_OPENING_TIMING_ONLY'] = '1'
+            foreach ($arg in '--command-smoke-test','--config','.\session.ini',
+                '--resource-root',$resources,'--local-data-root',$data,'--map',$scenario) {
+                $start.ArgumentList.Add($arg)
+            }
+            $process = [Diagnostics.Process]::Start($start)
+            try {
+                $stdout = $process.StandardOutput.ReadToEndAsync()
+                $stderr = $process.StandardError.ReadToEndAsync()
+                $process.WaitForExit()
+                $status = $process.ExitCode
+                $text = $stdout.GetAwaiter().GetResult()
+                [IO.File]::WriteAllText((Join-Path $logs "$tag.out.txt"), $text)
+                [IO.File]::WriteAllText((Join-Path $logs "$tag.err.txt"), $stderr.GetAwaiter().GetResult())
+                [IO.File]::WriteAllText((Join-Path $logs "$tag.exit.txt"), [string]$status)
+            } finally {
+                $process.Dispose()
+            }
+            if ($status -ne 0) { throw "$tag exited with $status" }
+            $lines = $text -split '\r?\n'
+            $instant = [int]($fast -eq 'yes')
+            $orders = @($lines -cmatch '^Order item=')
+            if ($orders.Count -ne 3 -or @($lines -cmatch '^Placement item=').Count -ne 2 -or
+                @($lines -cmatch '^Delivery item=E1 ').Count -ne 1 -or
+                @($lines -cmatch '^Opening pausedMs=\S+ tick=\d+ debit=0$').Count -ne 1 -or
+                @($lines -cmatch "^Opening speed=$speed instant=$instant hz=30 ").Count -ne 1 -or
+                @($lines -cmatch '^Opening passed tick=\d+ balance=8500$').Count -ne 1) {
+                throw "Incomplete event sequence in $tag"
+            }
+            # Only wall time and the requested pacing may vary for one mode.
+            $events = @($lines -cmatch '^(Opening|Order|Delivery|Placement) ') -join "`n"
+            $logical = $events -creplace '\b(?:speed|stepMs|unscaledMs|pausedMs|firstMs|paidMs)=\S+', ''
+            if (!$reference.ContainsKey($fast)) { $reference[$fast] = $logical }
+            if ($logical -cne $reference[$fast]) { throw "Different logical events in $tag" }
+            foreach ($line in $orders) {
+                $fields = [ordered]@{ speed=$speed; instant=$fast; repeat=$repeat }
+                foreach ($pair in ($line -split ' ' | Select-Object -Skip 1)) {
+                    $key, $value = $pair -split '=', 2
+                    $fields[$key] = $value
+                }
+                $summary.Add([PSCustomObject]$fields)
+            }
+            Write-Output "$tag passed"
+        }
+    }
+}
+
+if ($programHash -ne (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash -or
+    $mapHash -ne (Get-FileHash -LiteralPath $scenario -Algorithm SHA256).Hash) {
+    throw 'Program or map changed during sampling.'
+}
+$summary | Export-Csv -LiteralPath (Join-Path $out 'orders.csv') -NoTypeInformation -Encoding utf8
+[IO.File]::WriteAllText((Join-Path $out 'inputs.txt'), "runtime=$programHash`nmap=$mapHash`n")
+Write-Output "Opening timing passed: 12 games, $($summary.Count) orders."
