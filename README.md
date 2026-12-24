@@ -16,6 +16,10 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-24 · 矿区变化和收入测试
+
+- 新增[矿区长局测试](#mining-balance-check)，对照无人采矿与双矿车开采，记录每批卸货和不同密度的矿格数量。可以从日志重新核算收入、剩余矿量和读档续跑步数。
+
 ### 2026-12-24 · 生产扣款和出厂测试
 
 - 新增[生产流水测试](#production-ledger-check)，按订单核对扣款、付清、放置或生成和离厂时间。覆盖资金差一元、暂停续造、取消退款、供电中断和切换主工厂。电脑支出单独记录。
@@ -632,6 +636,34 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="mining-balance-check"></a>
+#### 运行矿区长局测试
+
+沿用[开局计时测试](#skirmish-timing-check)生成的普通生产配置和资源。选用有矿石、宝石和自然扩散的双起点地图，基地周围需要有建造电厂和矿场的空间。使用标准矿价，每份矿石 25、宝石 50。用 PowerShell 7 在新目录中保存日志。
+
+```powershell
+$folder = New-Item -ItemType Directory -Path ./results/mining-01 -ErrorAction Stop
+$log = Join-Path $folder.FullName 'mining.txt'
+$previous = $env:CONCORD_COMMAND_SMOKE_MINING_BALANCE_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_MINING_BALANCE_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./maps/duel.map | Out-File -FilePath $log -Encoding utf8 -NoClobber
+    if ($LASTEXITCODE) { throw 'Mining test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_MINING_BALANCE_ONLY = $previous
+}
+./tests/gameplay/Get-SkirmishMiningBalance.ps1 -LogFile $log | Format-Table -AutoSize
+```
+
+两组均关闭电脑经济，布置相同的电厂和矿场，从开局准备结束后开始计时。每组运行 36,000 个逻辑步，逐步核对回放。在第 5 个模拟分钟保存并恢复，比较余下 27,000 步的矿格、矿车任务、位置和资金。
+
+- 表格列出起点及第 5、10、20 分钟的观测。`ore` 和 `gems` 是格数，`oreBails` 和 `gemBails` 是可采份数。密度阶段从零起算，零阶段仍有一份资源。
+- `Change` 记录矿格变化。`field` 和 `tree` 分别表示自然生长或扩散、矿树产矿的触发条件。两者同一步触发时，单看格数无法判定来源。
+- `Deposit` 记录每批入账。混装时同一趟可能分批卸下矿石和宝石，表中 `batches` 与 `trips` 分别计数。地图不同，剩余矿量和累计收入也会变化。
 
 <a id="production-ledger-check"></a>
 #### 运行生产流水测试
