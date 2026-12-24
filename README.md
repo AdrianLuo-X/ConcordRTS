@@ -16,6 +16,10 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-24 · 生产扣款和出厂测试
+
+- 新增[生产流水测试](#production-ledger-check)，按订单核对扣款、付清、放置或生成和离厂时间。覆盖资金差一元、暂停续造、取消退款、供电中断和切换主工厂。电脑支出单独记录。
+
 ### 2026-12-24 · 受损发电与维修读档
 
 - 发电建筑受损后按生命比例供电，反应炉先计入已进驻乘员的加成。耗电建筑受损时仍按原值用电。
@@ -628,6 +632,25 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="production-ledger-check"></a>
+#### 运行生产流水测试
+
+使用与开局计时测试相同的环境。地图需在基地附近留出部署防御、矿场和两座战车工厂的空间。使用标准造价，确保采矿收入不会在单笔订单付款期间改变余额。
+
+```powershell
+./tests/gameplay/Run-SkirmishProductionTiming.ps1 `
+    -Runtime ./bin/concord_runtime.exe `
+    -ResourceRoot ./game-data `
+    -LocalDataRoot ./local_data `
+    -Map ./maps/duel.map `
+    -OutputDirectory ./results/production-01 `
+    -ProductionLedger
+```
+
+- 固定游戏速度 3，普通生产和无冷却各重复两次。测试在首名步兵出现后暂时限制可用资金，检查短款退款和足额付款。普通模式还会暂停并恢复订单，在矿场建造途中临时降低发电量，再恢复供电。
+- `ledger.csv` 每局记录七笔成功订单。`order` 是下单时刻，`firstDebit` 是首次扣款时刻，`debits` 是扣款次数，`ready` 是付清时刻，`created` 是放置或生成时刻。带有出口占用记录的单位在 `released` 时释放出口，其他订单将该列记为生成时刻。时刻均以逻辑步表示。
+- 在日志中查找 `Payment` 可逐笔核算金额，`Short` 和 `Hold` 记录独立的退款检查，`Computer` 记录对手建造支出。对比相同模式的两轮记录时，脚本排除实际等待时间，逐条比较交易事件。
 
 <a id="power-grid-check"></a>
 #### 运行电力与生产测试

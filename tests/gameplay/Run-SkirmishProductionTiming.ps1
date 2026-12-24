@@ -6,8 +6,11 @@ param(
     [Parameter(Mandatory)][string]$LocalDataRoot,
     [Parameter(Mandatory)][string]$Map,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [switch]$PowerGrid
+    [switch]$PowerGrid,
+    [switch]$ProductionLedger
 )
+
+if ($PowerGrid -and $ProductionLedger) { throw 'Choose a single diagnostic.' }
 
 # The runtime only loads this diagnostic in command smoke mode. Supply a
 # writable new directory so that an interrupted run and its logs survive.
@@ -25,7 +28,7 @@ $mapHash = (Get-FileHash -LiteralPath $scenario -Algorithm SHA256).Hash
 $summary = [Collections.Generic.List[object]]::new()
 $reference = @{}
 
-$speeds = if ($PowerGrid) { 3 } else { 1,3,5 }
+$speeds = if ($PowerGrid -or $ProductionLedger) { 3 } else { 1,3,5 }
 $repeats = if ($PowerGrid) { 1 } else { 1,2 }
 foreach ($fast in 'no','yes') {
     foreach ($speed in $speeds) {
@@ -73,7 +76,9 @@ NoCooldown=$fast
             $temp = [IO.Directory]::CreateDirectory((Join-Path $dir 'temp')).FullName
             $start.Environment['TEMP'] = $temp
             $start.Environment['TMP'] = $temp
-            if ($PowerGrid) {
+            if ($ProductionLedger) {
+                $start.Environment['CONCORD_COMMAND_SMOKE_PRODUCTION_LEDGER_ONLY'] = '1'
+            } elseif ($PowerGrid) {
                 $start.Environment['CONCORD_COMMAND_SMOKE_DAMAGED_POWER_ONLY'] = '1'
                 $start.Environment['CONCORD_POWER_GRID_OUTPUT'] = 'grid'
             } else {
@@ -121,6 +126,67 @@ NoCooldown=$fast
                 Write-Output "$tag power grid passed"
                 continue
             }
+            if ($ProductionLedger) {
+                $events = @($lines -cmatch '^(Short|Hold|Sidebar|Grid|Computer|Payment|Delivered) ')
+                if (@($lines -cmatch "^Production ledger passed deliveries=7 computer=[1-9]\d* instant=$instant$").Count -ne 1 -or
+                    @($events -cmatch '^Short cancel=\d+ refund=199$').Count -ne 1 -or
+                    !($events -cmatch '^Computer tick=')) { throw "Incomplete ledger in $tag" }
+                $trace = $events -join "`n"
+                if (!$reference.ContainsKey($fast)) { $reference[$fast] = $trace }
+                if ($trace -cne $reference[$fast]) { throw "Different transactions in $tag" }
+
+                $count = 0
+                $pending = $false
+                foreach ($line in ($events -cmatch '^(Sidebar|Payment|Delivered) ')) {
+                    $kind, $pairs = $line -split ' '
+                    $row = @{}
+                    foreach ($pair in $pairs) {
+                        $key, $value = $pair -split '=', 2
+                        $row[$key] = $value
+                    }
+                    if ($kind -ceq 'Sidebar') {
+                        if ($pending) { throw "Overlapping orders in $tag" }
+                        $pending = $true
+                        $item = $row.item
+                        $ordered = $last = [int]$row.order
+                        $price = [int]$row.price
+                        $balance = [int]$row.balance
+                        $factories = [int]$row.factories
+                        $paid = $debits = 0
+                        continue
+                    }
+                    if (!$pending -or $row.item -cne $item) { throw "Unexpected item in $tag" }
+                    if ($kind -ceq 'Payment') {
+                        $debit = [int]$row.debit
+                        if ([int]$row.tick -le $last -or $debit -le 0) { throw "Invalid payment in $tag" }
+                        $last = [int]$row.tick
+                        if (!$debits) { $first = $last }
+                        ++$debits
+                        $paid += $debit
+                        $balance -= $debit
+                        if ($balance -lt 0 -or $balance -ne [int]$row.balance -or $paid -ne [int]$row.paid) {
+                            throw "Balance mismatch in $tag"
+                        }
+                        continue
+                    }
+                    $created = if ($row.ContainsKey('placed')) { [int]$row.placed } else { [int]$row.spawned }
+                    if (!$debits -or $paid -ne $price -or $paid -ne [int]$row.paid -or
+                        $ordered -ne [int]$row.order -or $last -ne [int]$row.ready -or
+                        $last -gt $created -or $created -gt [int]$row.released) {
+                        throw "Unsettled delivery in $tag"
+                    }
+                    $summary.Add([PSCustomObject]@{
+                        instant=$instant; repeat=$repeat; item=$item; factories=$factories
+                        order=$ordered; firstDebit=$first; debits=$debits; paid=$paid; balance=$balance
+                        ready=$last; created=$created; released=[int]$row.released; host=[int]$row.host
+                    })
+                    $pending = $false
+                    ++$count
+                }
+                if ($pending -or $count -ne 7) { throw "Incomplete deliveries in $tag" }
+                Write-Output "$tag production ledger passed"
+                continue
+            }
             $orders = @($lines -cmatch '^Order item=')
             if ($orders.Count -ne 3 -or @($lines -cmatch '^Placement item=').Count -ne 2 -or
                 @($lines -cmatch '^Delivery item=E1 ').Count -ne 1 -or
@@ -151,10 +217,12 @@ if ($programHash -ne (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash
     $mapHash -ne (Get-FileHash -LiteralPath $scenario -Algorithm SHA256).Hash) {
     throw 'Program or map changed during sampling.'
 }
-$table = if ($PowerGrid) { 'grid.csv' } else { 'orders.csv' }
+$table = if ($PowerGrid) { 'grid.csv' } elseif ($ProductionLedger) { 'ledger.csv' } else { 'orders.csv' }
 $summary | Export-Csv -LiteralPath (Join-Path $out $table) -NoTypeInformation -Encoding utf8
 [IO.File]::WriteAllText((Join-Path $out 'inputs.txt'), "runtime=$programHash`nmap=$mapHash`n")
-if ($PowerGrid) {
+if ($ProductionLedger) {
+    Write-Output "Production ledger passed in four games with $($summary.Count) deliveries."
+} elseif ($PowerGrid) {
     Write-Output "Power grid passed in both modes with $($summary.Count) observations."
 } else {
     Write-Output "Opening timing passed: 12 games, $($summary.Count) orders."
