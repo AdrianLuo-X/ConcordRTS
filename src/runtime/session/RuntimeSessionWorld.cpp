@@ -5,6 +5,7 @@
 #include "core/io/RuntimeStrictSaveDouble.h"
 #include "simulation/superweapons/RuntimeSuperWeaponAiPolicy.h"
 #include "runtime/session/detail/RuntimeProductionOperations.h"
+#include "runtime/session/detail/RuntimeFormationMoveSave.h"
 #include "runtime/session/detail/RuntimeChronoMoveHostAdapter.h"
 
 namespace concord::runtime::session_detail {
@@ -8033,6 +8034,7 @@ bool writeRuntimeStateToStream(
         writeRuntimeInfantryWalks(state, output);
         writeRuntimeVehicleArrivals(state, output);
         writeRuntimeRepackMoveGroups(state, output);
+        formation_move_save::write(state, output);
         writeRuntimeSpriteFirings(state, output);
         output << "\n[Behaviors]\n";
         output << "Count=" << state.behaviors.size() << "\n";
@@ -19902,6 +19904,34 @@ void issueRuntimeMoveCommand(
 
     if (acceptedMoveGroupIds.size() > 1) {
         std::sort(acceptedMoveGroupIds.begin(), acceptedMoveGroupIds.end());
+        // Air and ground slots are assigned independently. An aircraft that
+        // lands on its slot can block a vehicle from the same small command.
+        // Preserve the click center for that vehicle's existing crowd search.
+        if (commandObjectIds.size() < 8 && !reservedAirTargetCells.empty()
+            && !reservedTargetCells.empty() && !explicitHarvestCommand) {
+            for (const int id : acceptedMoveGroupIds) {
+                const auto* actor = findObjectById(state, id);
+                const auto it = state.behaviors.find(id);
+                if (!actor || actor->kind != WorldObjectKind::Unit || it == state.behaviors.end()
+                    || runtimeObjectMovementMode(state, *actor) != PathMovementMode::Ground) continue;
+                auto& move = it->second;
+                const auto slot = move.moveTarget;
+                if (!reservedAirTargetCells.contains(runtimeCellKey(slot.x, slot.y))
+                    || !runtimeMoveAllowsNearbyCrowdArrival(state, *actor, move)) continue;
+                const bool landing = std::any_of(acceptedMoveGroupIds.begin(), acceptedMoveGroupIds.end(),
+                    [&](int peer) {
+                        const auto other = state.behaviors.find(peer);
+                        if (other == state.behaviors.end() || other->second.moveTarget != slot) return false;
+                        const auto* aircraft = findObjectById(state, peer);
+                        const auto* type = aircraft ? findRuntimeUnitType(state.rules, *aircraft) : nullptr;
+                        return type && runtimeUnitUsesAutomaticJumpjetLanding(*type);
+                    });
+                if (landing) {
+                    move.pendingHasSharedGoal = true;
+                    move.pendingSharedGoal = targetCell;
+                }
+            }
+        }
         for (int id : acceptedRepackGroupIds) {
             auto& move = state.behaviors.at(id);
             const auto* actor = findObjectById(state, id);

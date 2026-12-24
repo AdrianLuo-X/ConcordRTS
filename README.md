@@ -16,11 +16,15 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-25 · 编队通行与空地混编存读
+
+- 修复车辆在狭窄通道绕行时相向卡住的问题。车辆持续受阻后，选择绕行格时会检查同组车辆正在通过的路段。
+- 修复小队中自动降落的飞行器抢占车辆落点，以及移动途中读档后队形偏移的问题。普通存档会保留符合条件的编队行进信息，缺少这些信息的旧存档仍能读取。
+- 新增[编队通行测试](#group-passage)，可对照串行与并行寻路的通过顺序、停留时间和落点。联机各端请使用相同的模拟版本。
+
 ### 2026-12-24 · 单位起停和转向测试
 
 新增[地面移动轨迹测试](#ground-motion-trace)。可分别查看步兵、履带车和轮式车的转向、占格、连续位移与停稳时刻，并比较同一路段在平地和矿地上的耗时。
-
-## 更新记录
 
 ### 2026-12-24 · 矿区变化和收入测试
 
@@ -642,6 +646,36 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="group-passage"></a>
+#### 运行编队通行测试
+
+使用[开局计时测试](#skirmish-timing-check)生成的普通生产配置，关闭无冷却和模组。示例中的地图和资源目录请换成自己有权使用的文件。地图用于加载规则与地形，需要含平地、水面和桥梁的地形集。测试在内存中搭建场地，不会修改地图。
+
+```powershell
+$folder = New-Item -ItemType Directory -Path ./results/passage-01 -ErrorAction Stop
+$log = Join-Path $folder.FullName 'passage.txt'
+$previous = $env:CONCORD_COMMAND_SMOKE_GROUP_PASSAGE_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_GROUP_PASSAGE_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./maps/duel.map | Out-File -FilePath $log -Encoding utf8 -NoClobber
+    if ($LASTEXITCODE) { throw 'Group passage test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_GROUP_PASSAGE_ONLY = $previous
+}
+Select-String -Path $log -Pattern '^Passage ', '^Landing replay and load', '^Group passage '
+```
+
+九场地面测试各使用八辆坦克和六名步兵。除开阔地、单格通道和桥坡外，还会中途清除障碍、反向改令、让领头步兵或车辆停下再走，以及封路或断桥。每一步都对照串行与四个工作线程的模拟状态。
+
+- 看 `Cross` 可按首次越线时刻还原通行顺序。`End` 列出最终格、子格及单个单位连续受阻的最长步数 `maxBlocked`。
+- `repaths` 是路径重算次数，`pathFailures` 是寻路失败记录数。封路和断桥用来检查受阻反馈。破障场景在第 480 步重新发令，清障前出现寻路失败仍可能全员抵达。
+- 第十场 `landing` 用三辆坦克和三架自动降落的飞行器，在第 60 步存档，比较连续运行、普通读档和回放。成功时末行包含 `Group passage scenes=10 failed=0`。
+
+在普通规则下连续两次运行，单格通道和破障场景的 14 个单位都通过，最长连续受阻分别为 164 和 141 步。空地混编读档和回放均继续了 1,003 步。以上数字用于复核这组场景，其他规则下的耗时可能不同。
 
 <a id="ground-motion-trace"></a>
 #### 运行地面移动轨迹测试

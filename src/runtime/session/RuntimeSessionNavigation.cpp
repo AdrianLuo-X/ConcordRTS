@@ -3482,7 +3482,7 @@ bool runtimeInfantryActiveSegmentCrossesTransition(const RuntimeGameSessionState
 
 static bool runtimeGroundVehicleSegmentAdmissionBlocked(const RuntimeGameSessionState& state,
     const WorldObjectInstance& mover, const RuntimeCellPoint& from, const RuntimeCellPoint& to,
-    std::size_t* candidateVisits) {
+    std::size_t* candidateVisits, const RuntimeObjectBehavior* groupMove = nullptr) {
     using Point=std::array<double,2>;
     struct Leg {Point from,to;bool onBridge;};
     const auto dot=[](const Point& a,const Point& b) {return a[0]*b[0]+a[1]*b[1];};
@@ -3519,7 +3519,10 @@ static bool runtimeGroundVehicleSegmentAdmissionBlocked(const RuntimeGameSession
     }
     bool blocked=false;std::unordered_set<const WorldObjectInstance*> seen;
     const auto inspect=[&](const WorldObjectInstance& other) {
-        if(blocked || other.instanceId==mover.instanceId || !seen.insert(&other).second) return;
+        if(blocked || other.instanceId==mover.instanceId) return;
+        if(groupMove && (!other.renderMoveActive || other.kind!=WorldObjectKind::Unit
+            || other.owner!=mover.owner || !groupMove->pendingIgnoredObjectIds.contains(other.instanceId))) return;
+        if(!seen.insert(&other).second) return;
         if(candidateVisits) ++*candidateVisits;
         if(!runtimeAllGroundBodyIsSpatialCandidate(state,other)) return;
         if(runtimeCrusherUsesCrushingMovement(state,mover)
@@ -3529,6 +3532,21 @@ static bool runtimeGroundVehicleSegmentAdmissionBlocked(const RuntimeGameSession
         if(!std::isfinite(now[0]) || !std::isfinite(now[1])) {blocked=true;return;}
         const bool currentLayer=other.hasRenderPosition?other.renderOnBridge:other.onBridge;
         const double minimum=other.kind==WorldObjectKind::Infantry?0.75:1.0;
+        if (groupMove) {
+            // Only intervene after a full moving-blocker wait. Ordinary
+            // formation turns and short detours use their existing timing.
+            const auto active = state.behaviors.find(other.instanceId);
+            if (active == state.behaviors.end() || active->second.kind != RuntimeBehaviorKind::Move
+                || !active->second.pendingIgnoredObjectIds.contains(mover.instanceId)
+                || active->second.moveCooldownTicks <= 0 || currentLayer != fromLayer
+                || runtimeObjectMovementMode(state, other) != PathMovementMode::Ground) return;
+            const Point finish{double(other.x), double(other.y)};
+            const auto travel = delta(finish, now);
+            if (dot(direction, travel) >= -1e-9
+                || dot(direction, delta(now, start)) <= 1e-9
+                || dot(travel, delta(start, now)) <= 1e-9
+                || pointDistance(start, now, finish) + 1e-9 < minimum * minimum) return;
+        }
         const auto separation=delta(start,now);const double currentDistance=dot(separation,separation);
         // Already-overlapping bodies can depart monotonically away. This is the
         // same escape allowed by the per-tick guard, without accelerating clocks.
@@ -3611,6 +3629,20 @@ RuntimeGroundBodyTransitionAdmission runtimeGroundBodyTransitionAdmission(
         || runtimeGroundDepartureCapacityHoldsTransition(state, object, from, to))) {
         result.held = true;
         return result;
+    }
+    // A local detour can lead to a free cell but stop two approaching
+    // vehicles midway through their steps. Check the committed segment
+    // when choosing a detour, leaving ordinary paths and short waits alone.
+    if (deferBody && from != to && object.kind == WorldObjectKind::Unit && !object.airborne) {
+        const auto move = state.behaviors.find(object.instanceId);
+        if (move != state.behaviors.end() && move->second.kind == RuntimeBehaviorKind::Move
+            && move->second.blockedTicks >= runtimeMovingBlockerWaitTicks
+            && move->second.pendingHasSharedGoal && !move->second.pendingIgnoredObjectIds.empty()
+            && runtimeObjectMovementMode(state, object) == PathMovementMode::Ground
+            && runtimeGroundVehicleSegmentAdmissionBlocked(state, object, from, to, nullptr, &move->second)) {
+            result.held = true;
+            return result;
+        }
     }
     if (object.kind == WorldObjectKind::Infantry && !object.airborne && from != to
         && !runtimeObjectOffGroundByMagBeam(state, object.instanceId)

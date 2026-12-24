@@ -1,7 +1,121 @@
 #include "runtime/session/detail/RuntimeProductionOperations.h"
+#include "runtime/session/detail/RuntimeFormationMoveSave.h"
 #include "simulation/abilities/parasites/RuntimeParasiteSavedAuthorityPolicy.h"
 
 namespace concord::runtime::session_detail {
+
+namespace formation_move_save {
+namespace {
+
+// Ordinary saves keep the current movement segment but usually rebuild the
+// route. A vehicle must also remember which other movers share its destination.
+// In a mixed order, losing an aircraft's next turn changes when its pad clears.
+bool eligible(const RuntimeGameSessionState& state, int id, const RuntimeObjectBehavior& move) {
+    const auto& members = move.pendingIgnoredObjectIds;
+    if (move.kind != RuntimeBehaviorKind::Move || move.pathRequestPending
+        || move.pendingAllowedOccupiedObjectId >= 0 || move.factoryExitClearanceHostId >= 0
+        || move.transportTransferHostId >= 0 || move.repackMoveGroup
+        || members.size() < 2 || !members.contains(id)
+        || (move.state != RuntimeBehaviorState::Queued && move.state != RuntimeBehaviorState::Moving
+            && move.state != RuntimeBehaviorState::Blocked && move.state != RuntimeBehaviorState::Cooldown))
+        return false;
+    const auto* actor = findObjectById(state, id);
+    if (!actor || !actor->alive || actor->health <= 0 || actor->kind == WorldObjectKind::Structure) return false;
+    if (move.pendingHasSharedGoal) {
+        if (actor->kind != WorldObjectKind::Unit || runtimeObjectMovementMode(state, *actor) != PathMovementMode::Ground
+            || !runtimeJumpjetSavedMoveCellIsValid(state, move.pendingSharedGoal)) return false;
+    } else {
+        const auto* type = findRuntimeUnitType(state.rules, *actor);
+        if (!type || !runtimeUnitUsesAutomaticJumpjetLanding(*type)) return false;
+    }
+    for (const int member : members) {
+        const auto* peer = findObjectById(state, member);
+        if (!peer || member <= 0 || peer->owner != actor->owner || peer->kind == WorldObjectKind::Structure)
+            return false;
+    }
+    // A local sidestep can temporarily end short of the shared destination.
+    // Admission and terrain occupancy are still checked by the live planner.
+    RuntimeCellPoint previous = runtimeCellPointForObject(*actor);
+    for (const auto& cell : move.path) {
+        if (!runtimeJumpjetSavedMoveCellIsValid(state, cell) || cell == previous
+            || std::abs(cell.x - previous.x) > 1 || std::abs(cell.y - previous.y) > 1) return false;
+        previous = cell;
+    }
+    return runtimeJumpjetSavedMoveCellIsValid(state, move.moveTarget);
+}
+
+constexpr std::size_t maximumEntries = 100000;
+constexpr std::size_t maximumItems = 1000000;
+
+} // namespace
+
+void write(const RuntimeGameSessionState& state, std::ostream& out) {
+    if (state.config.multiplayerActive) return;
+    std::vector<int> ids;
+    std::size_t items = 0;
+    for (const auto& [id, move] : state.behaviors) {
+        if (!eligible(state, id, move)) continue;
+        items += move.path.size() + move.pendingIgnoredObjectIds.size();
+        if (items > maximumItems || move.path.size() > maximumEntries
+            || move.pendingIgnoredObjectIds.size() > maximumEntries || ids.size() >= maximumEntries) {
+            // Keep the ordinary save usable even for exceptionally large groups.
+            // Nothing has been written to this optional section yet.
+            return;
+        }
+        ids.push_back(id);
+    }
+    if (ids.empty()) return;
+    std::sort(ids.begin(), ids.end());
+    out << "\n[FormationMoveRoutes]\nSchema=1\nCount=" << ids.size() << '\n';
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        out << i << '=' << runtimeMultiplayerSnapshotBehaviorRecord(ids[i], state.behaviors.at(ids[i])) << '\n';
+}
+
+static bool restore(RuntimeGameSessionState& state, const IniFile& ini, std::string& error) {
+    constexpr const char* section = "FormationMoveRoutes";
+    const auto* entries = ini.getSection(section);
+    if (!entries) return true;
+    const auto fail = [&](const char* field) {
+        error = std::string("invalid formation move ") + field;
+        return false;
+    };
+    int count = 0;
+    if (ini.getValue(section, "Schema", "") != "1"
+        || !parseRuntimeInt(ini.getValue(section, "Count", ""), count) || count < 1
+        || std::size_t(count) > maximumEntries || std::size_t(count) > state.behaviors.size()
+        || entries->size() != std::size_t(count) + 2) return fail("header");
+    std::size_t items = 0;
+    std::map<int, RuntimeObjectBehavior> staged;
+    for (int i = 0; i < count; ++i) {
+        const auto row = ini.getValue(section, std::to_string(i), "");
+        int id = -1;
+        RuntimeObjectBehavior saved;
+        if (row.size() > 4U * 1024U * 1024U || !parseRuntimeMultiplayerSnapshotBehaviorRecord(row, id, saved)
+            || staged.contains(id)) return fail("record");
+        items += saved.path.size() + saved.pendingIgnoredObjectIds.size();
+        const auto ordinary = state.behaviors.find(id);
+        if (items > maximumItems || ordinary == state.behaviors.end()
+            || !runtimeJumpjetSavedMoveMatchesOrdinary(saved, ordinary->second)
+            || saved.blockedTicks < 0 || saved.blockedTicks >= std::numeric_limits<int>::max()
+            || saved.pathReplans < 0 || saved.pathReplans >= std::numeric_limits<int>::max()
+            || saved.nextRepathTick < 0 || !eligible(state, id, saved)) return fail("route");
+        // Copy only movement progress. Owner, weapons, clocks, segment pose
+        // and any special orders remain those of the validated ordinary save.
+        auto& move = staged.emplace(id, ordinary->second).first->second;
+        move.state = saved.state;
+        move.path = std::move(saved.path);
+        move.pendingIgnoredObjectIds = std::move(saved.pendingIgnoredObjectIds);
+        move.pendingHasSharedGoal = saved.pendingHasSharedGoal;
+        if (move.pendingHasSharedGoal) move.pendingSharedGoal = saved.pendingSharedGoal;
+        move.blockedTicks = saved.blockedTicks;
+        move.pathReplans = saved.pathReplans;
+        move.nextRepathTick = saved.nextRepathTick;
+    }
+    for (auto& [id, move] : staged) state.behaviors.at(id) = std::move(move);
+    return true;
+}
+
+} // namespace formation_move_save
 
 bool loadRuntimeIniSource(
     const RuntimeConfig& config,
@@ -5565,6 +5679,8 @@ bool materializeRuntimeLoadStateFromIni(
     if (!restoreRuntimeClonePendingDeliveries(lateCandidate, ini, errorMessage)) return false;
     if (!restoreRuntimeSlaveMinerMovePaths(lateCandidate, ini, errorMessage)) return false;
     if (!restoreRuntimeJumpjetMovePaths(lateCandidate, ini, errorMessage)) return false;
+    if (version == 14 && !exactOfflinePoses
+        && !formation_move_save::restore(lateCandidate, ini, errorMessage)) return false;
     if (!validateRuntimeStoredSlaveMinerState(lateCandidate, &errorMessage)) return false;
     const RuntimeSubcellReconcileReport stagedSubcellReconcile =
         lateCandidate.subcells.reconcile(

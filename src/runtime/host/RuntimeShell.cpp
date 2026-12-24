@@ -59292,6 +59292,7 @@ bool runRuntimeNeutralBuildingPaletteRenderContractCheck(
 #include "simulation/production/diagnostics/RuntimeProductionLedgerSmoke.inl"
 #include "simulation/economy/diagnostics/RuntimeMiningBalanceSmoke.inl"
 #include "simulation/movement/ground/diagnostics/RuntimeGroundMotionTraceSmoke.inl"
+#include "simulation/navigation/planning/diagnostics/RuntimeGroupPassageSmoke.inl"
 #include "simulation/production/diagnostics/RuntimeNoCooldownSmoke.inl"
 #include "simulation/scenarios/diagnostics/RuntimeOfflineGameplaySmoke.inl"
 
@@ -61062,6 +61063,14 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
     if (std::getenv("CONCORD_COMMAND_SMOKE_DAMAGED_POWER_ONLY")) {
         std::string error;
         if (!runRuntimeDamagedPowerSmoke(makeProductionProbe, error)) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (std::getenv("CONCORD_COMMAND_SMOKE_GROUP_PASSAGE_ONLY")) {
+        std::string error;
+        if (!runRuntimeGroupPassageSmoke(makeProductionProbe, error)) {
             std::cerr << error << '\n';
             return 1;
         }
