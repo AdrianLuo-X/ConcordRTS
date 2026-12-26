@@ -116,7 +116,34 @@ bool runRuntimeAmphibiousTransportSmokeProbe(RuntimeWindowState& live, std::stri
                 return fail("repeated group boarding changed capacity reservations");
             if (!roundTrip(s)) return false;
             water(s);
-            for (int t = 0; t < hz * 40 && !s.pendingTransportTargets.empty(); ++t) step(s);
+            // Arrival order can differ from selection order. Observe the live
+            // manifest and use its stable prefix as the boarding record.
+            std::vector<int> boarded;
+            std::ostringstream timeline;
+            timeline << "Ferry " << boatType << " hz=" << hz;
+            const auto observeEntry = [&]() {
+                const auto* ferry = findObjectById(s, hostId);
+                if (!ferry) return false;
+                const auto& hold = ferry->transportPassengerIds;
+                if (hold.size() < boarded.size() || hold.size() > 4
+                    || !std::equal(boarded.begin(), boarded.end(), hold.begin())) return false;
+                for (std::size_t i = boarded.size(); i < hold.size(); ++i) {
+                    const int id = hold[i];
+                    const auto* passenger = findRuntimeObjectByIdIncludingInactive(s, id);
+                    if (!passenger || passenger->alive || passenger->health <= 0
+                        || passenger->owner != ferry->owner
+                        || std::find(tanks.begin(), tanks.end() - 1, id) == tanks.end() - 1
+                        || std::find(boarded.begin(), boarded.end(), id) != boarded.end()) return false;
+                    boarded.push_back(id);
+                    timeline << " in=" << id << '@' << s.tick;
+                }
+                return true;
+            };
+            if (!observeEntry()) return fail("invalid boarding state after load");
+            for (int t = 0; t < hz * 40 && !s.pendingTransportTargets.empty(); ++t) {
+                step(s);
+                if (!observeEntry()) return fail("boarding changed ownership or reordered existing cargo");
+            }
             host = findMutableObjectById(s, hostId);
             if (host->transportPassengerIds.size() != 4 || !s.pendingTransportTargets.empty())
                 return fail(std::string(boatType) + " tanks did not finish boarding: " + s.simulationStatus);
@@ -129,10 +156,45 @@ bool runRuntimeAmphibiousTransportSmokeProbe(RuntimeWindowState& live, std::stri
                 return fail("full hold cursor/pips did not account for vehicle Size");
             if (!move(s, hostId, {16, 16}) || !roundTrip(s)) return fail("loaded water transit/save failed: " + error);
             water(s); host = findMutableObjectById(s, hostId);
-            if (!executeRuntimeSecondaryAction(s, hostId) || host->transportPassengerIds.size() != 4)
-                return fail("deep-water unload lost ground vehicles");
-            if (!move(s, hostId, {23, 16}) || !unload(s, hostId))
-                return fail("transport could not cross water and unload at destination");
+            if (!host || boarded.size() != 4 || host->transportPassengerIds != boarded
+                || !executeRuntimeSecondaryAction(s, hostId) || host->transportPassengerIds != boarded)
+                return fail("water transit, loading or blocked unload changed the manifest");
+            const auto owner = host->owner;
+            if (!move(s, hostId, {23, 16})) return fail("transport did not reach shore");
+            host = findMutableObjectById(s, hostId);
+            if (!host || host->transportPassengerIds != boarded || !executeRuntimeSecondaryAction(s, hostId))
+                return fail("shore unload order rejected or cargo changed during transit");
+            // Four equal-size vehicles have the same exit options here. Check
+            // the command tick as well as subsequent automatic retries.
+            std::size_t left = boarded.size();
+            bool settled = false;
+            for (int t = 0; t <= hz * 40; ++t) {
+                if (t) step(s);
+                const auto* ferry = findObjectById(s, hostId);
+                if (!ferry || ferry->owner != owner) return fail("shore transport lost");
+                const auto& hold = ferry->transportPassengerIds;
+                if (hold.size() > left || left - hold.size() > 1
+                    || !std::equal(hold.begin(), hold.end(), boarded.end() - hold.size()))
+                    return fail("shore exit skipped, reordered or duplicated a tank");
+                if (hold.size() < left) {
+                    const auto* vehicle = findObjectById(s, boarded[boarded.size() - left]);
+                    if (!vehicle) return fail("missing vehicle at exit");
+                    timeline << " out=" << vehicle->instanceId << '@' << s.tick;
+                    left = hold.size();
+                }
+                settled = hold.empty();
+                for (std::size_t i = 0; i < boarded.size(); ++i) {
+                    const auto* vehicle = findRuntimeObjectByIdIncludingInactive(s, boarded[i]);
+                    const bool ashore = i < boarded.size() - left;
+                    if (!vehicle || vehicle->owner != owner || vehicle->alive != ashore
+                        || vehicle->health <= 0 || (!ashore && vehicle->cell != ferry->cell))
+                        return fail("cargo ownership, activation or hold position changed");
+                    if (vehicle->renderMoveActive) settled = false;
+                }
+                if (settled) break;
+            }
+            if (!settled) return fail("shore transfer did not settle");
+            std::cout << timeline.str() << " settled=" << s.tick << '\n';
             host = findMutableObjectById(s, hostId);
             if (!host->transportPassengerIds.empty()) return fail("shore unload left tanks aboard");
             std::set<int> exits;
@@ -147,6 +209,39 @@ bool runRuntimeAmphibiousTransportSmokeProbe(RuntimeWindowState& live, std::stri
                 || findObjectById(s, tanks[1])->veterancy != 2)
                 return fail("cargo health/veterancy changed across transit and save/load");
         }
+    }
+    // A passenger using an allied ferry still belongs to the sender.
+    {
+        auto session = makeState(30);
+        auto& shared = *session;
+        RuntimeSnapshotActiveStateScope active(shared);
+        const int ferryId = add(shared, RuntimeBuildKind::Unit, "SAPC", {10, 16});
+        const int passengerId = add(shared, RuntimeBuildKind::Unit, "MTNK", {6, 16});
+        auto* ferry = findMutableObjectById(shared, ferryId);
+        const auto* passenger = findObjectById(shared, passengerId);
+        if (!ferry || !passenger) return fail("allied transport setup");
+        const auto sender = passenger->owner;
+        ferry->owner = "Russians";
+        const auto receiver = ferry->owner;
+        initializeRuntimeNavigation(shared);
+        if (runtimeObjectCanEnterTransport(shared, *passenger, *ferry, false))
+            return fail("foreign transport accepted cargo without an alliance");
+        shared.playerCommands.alliances[{"americans", "russians"}] = true;
+        shared.playerCommands.alliances[{"russians", "americans"}] = true;
+        if (!board(shared, ferryId, {passengerId}) || !roundTrip(shared))
+            return fail("allied transfer or load failed: " + error);
+        const auto owned = [&](bool landed) {
+            const auto* hull = findObjectById(shared, ferryId);
+            const auto* cargo = findRuntimeObjectByIdIncludingInactive(shared, passengerId);
+            return hull && cargo && hull->owner == receiver && cargo->owner == sender
+                && cargo->alive == landed && cargo->health > 0
+                && runtimeOwnersAreAllied(shared, sender, receiver)
+                && (landed ? hull->transportPassengerIds.empty()
+                           : hull->transportPassengerIds == std::vector<int>{passengerId});
+        };
+        if (!owned(false) || !unload(shared, ferryId) || !owned(true))
+            return fail("allied ferry did not return its passenger to the original owner");
+        std::cout << "Allied ferry: rejected before alliance, ownership retained through save and exit\n";
     }
     auto storage = makeState(30); auto& s = *storage;
     RuntimeSnapshotActiveStateScope scope(s);

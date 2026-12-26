@@ -16,6 +16,12 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-26 · 两栖运输与盟友载员
+
+- 增加[两栖运输测试](#ferry-order)，按车辆实际上船的先后核对靠岸放行顺序。跨水域读档和深水卸载尝试均须保留舱单。
+- 增加盟友运输用例，检查结盟前的拒载，以及结盟后车辆在船上读档、离舱时的归属。
+- 本机双端测试可选用追加式进度文件，减少每步的文件替换。两端均设置 `CONCORD_PATH_CANDIDATE_LIVE_PROGRESS=journal`，并使用新的测试目录。只接收连续且以换行结束的步号，存档和最终状态仍按原方式写入。
+
 ### 2026-12-26 · 机场满位与备降
 
 - 增加[机场满位测试](#airport-capacity)，检查四架飞机在出发机场被毁后的等待、分批占位、降落与补弹，并对照普通读档和联机快照。
@@ -668,6 +674,51 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="ferry-order"></a>
+#### 核对两栖运输的装卸顺序
+
+使用[开局计时测试](#skirmish-timing-check)生成的普通离线配置，关闭无冷却、模组和自定义模式规则。把资源目录和启动地图换成自己的本地文件。测试加载规则后在内存中布置两岸、深水区和车辆。每次运行请使用新的输出目录，单独保存临时存档。
+
+```powershell
+$exe = (Resolve-Path ./bin/concord_runtime.exe).Path
+$config = (Resolve-Path ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini).Path
+$resources = (Resolve-Path ./game-data).Path
+$data = (Resolve-Path ./local_data).Path
+$map = (Resolve-Path ./maps/start.map).Path
+$folder = New-Item -ItemType Directory -Path ./results/ferry-01 -ErrorAction Stop
+$log = Join-Path $folder.FullName 'ferry.txt'
+$previous = $env:CONCORD_COMMAND_SMOKE_AMPHIBIOUS_TRANSPORT_ONLY
+$oldTemp = $env:TEMP
+$oldTmp = $env:TMP
+Push-Location $folder.FullName
+try {
+    $env:TEMP = $folder.FullName
+    $env:TMP = $folder.FullName
+    $env:CONCORD_COMMAND_SMOKE_AMPHIBIOUS_TRANSPORT_ONLY = '1'
+    & $exe --command-smoke-test --config $config --resource-root $resources `
+        --local-data-root $data --map $map |
+        Out-File -FilePath $log -Encoding utf8 -NoClobber
+    if ($LASTEXITCODE) { throw 'Ferry test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_AMPHIBIOUS_TRANSPORT_ONLY = $previous
+    $env:TEMP = $oldTemp
+    $env:TMP = $oldTmp
+    Pop-Location
+}
+Select-String -Path $log -Pattern '^Ferry ', '^Allied ferry', '^Amphibious transport'
+```
+
+选中五辆车，每辆占三格，船舱共十二格。重复下达登船命令后，仍应只有四辆车预留舱位。每行 `Ferry` 记录一种船型和一种模拟频率。`in` 和 `out` 的格式都是 `车辆编号@模拟步号`，`settled` 表示全部车辆离舱且停止移动的步号。
+
+本次三种船型在两轮测试中都按 `4 → 5 → 3 → 2` 登船，并依次离舱。比较时从当轮的 `in` 读出顺序。靠岸后每步最多放行一辆，未离舱的车仍跟随船只。
+
+| 每秒模拟步数 | 登船步号 | 离舱步号 | 全部停稳 |
+| ---: | --- | --- | ---: |
+| 30 | 280、323、350、446 | 1165、1197、1228、1254 | 1279 |
+| 60 | 559、645、697、888 | 2325、2387、2448、2499 | 2549 |
+
+这些结果只适用于该场景中尺寸相同、出口条件相同的车辆。`Allied ferry` 单独检查另一方的船只。结盟前车辆不能登船，结盟后车辆在舱内读档、上岸时仍归派出方，船只仍归盟友。
 
 <a id="airport-capacity"></a>
 #### 复现机场满位时的备降

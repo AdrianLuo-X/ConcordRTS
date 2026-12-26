@@ -49,8 +49,36 @@ int marker(const fs::path& path){std::ifstream in(path);int tick=-1;if(in)in>>ti
 // Keep durable writes for checkpoints, saves, reports and completed runs.
 class PeerProgress {
 public:
+    // The optional journal keeps one writer open per counter. Only complete,
+    // consecutive lines count, including the first tick of a restored game.
+    bool ready(const fs::path& path, int tick) const {
+        if (!journal) return marker(path) >= tick;
+        std::ifstream input(journalPath(path), std::ios::binary);
+        std::string line;
+        for (int expected = firstTick; expected <= tick; ++expected) {
+            if (!std::getline(input, line) || input.eof()) return false;
+            check(line == std::to_string(expected), "nonconsecutive peer input journal");
+        }
+        return true;
+    }
+
     void publish(const fs::path& path, int tick) {
         const auto value = std::to_string(tick);
+        if (journal) {
+            if (firstTick < 0) firstTick = tick;
+            if (tick == firstTick || tick == SaveTick || tick == finalTick())
+                textFile(path, value);
+            auto& output = path.extension() == ".observed" ? observations : inputs;
+            if (!output.is_open()) {
+                const auto file = journalPath(path);
+                check(!fs::exists(file), "peer progress journal already exists");
+                output.open(file, std::ios::binary | std::ios::app);
+            }
+            output << value << '\n';
+            output.flush();
+            check(static_cast<bool>(output), "peer progress journal write failed");
+            return;
+        }
         if (!live || tick == 0 || tick == SaveTick || tick == finalTick()) {
             textFile(path, value);
             return;
@@ -79,11 +107,19 @@ public:
     }
 
 private:
-    static bool enabled() {
-        const char* option = std::getenv("CONCORD_PATH_CANDIDATE_LIVE_PROGRESS");
-        return option && std::strcmp(option, "1") == 0;
+    static fs::path journalPath(fs::path path) {
+        path += ".journal";
+        return path;
     }
-    bool live = enabled();
+    static bool enabled(const char* mode) {
+        const char* option = std::getenv("CONCORD_PATH_CANDIDATE_LIVE_PROGRESS");
+        return option && std::strcmp(option, mode) == 0;
+    }
+    bool live = enabled("1");
+    const bool journal = enabled("journal");
+    int firstTick = -1;
+    std::ofstream observations;
+    std::ofstream inputs;
     fs::path scratch;
 };
 
@@ -275,7 +311,7 @@ int run(){
  const auto handoffPhase=bridge->lan().phase();std::ostringstream handoff;
  handoff<<"phase="<<static_cast<int>(handoffPhase)<<" maintenanceWasRunning="<<maintenanceRunningBeforeHandoff<<" maintenancePumps="<<maintenancePumps<<" fatal="<<bridge->fatal()<<" reason="<<bridge->fatalReason()<<'\n';
  textFile(dir/(role+"-pre-attach.txt"),handoff.str());
- RuntimeMultiplayerRuntimeAttachmentState attachment;Evidence evidence(*world,dir,role,jointAcceptance);attachObserved(*world,*bridge,attachment,evidence);evidence.observe();std::ofstream authored(dir/(role+"-authored.tsv"));authored<<"captureCompletedTick\tcommandType\n";author(*world,*bridge,world->tick,authored);textFile(dir/(role+".input-ready"),std::to_string(world->tick));
+ RuntimeMultiplayerRuntimeAttachmentState attachment;Evidence evidence(*world,dir,role,jointAcceptance);attachObserved(*world,*bridge,attachment,evidence);evidence.observe();std::ofstream authored(dir/(role+"-authored.tsv"));authored<<"captureCompletedTick\tcommandType\n";author(*world,*bridge,world->tick,authored);evidence.progress.publish(dir/(role+".input-ready"),world->tick);
  std::optional<RuntimeMainFrameContractDetail::RuntimeLanFrameDiagnostic> presentation;
  if (const char* backend = std::getenv("CONCORD_S44_LAN_FRAME")) {
   check(host&&jointAcceptance,"S44 LAN presentation is limited to the S44 host");
@@ -286,7 +322,7 @@ int run(){
   presentation->present();
  }
  const int target=phase=="export"?SaveTick:finalTick();bool saveProposed=false,saveCommitted=phase=="restore";RuntimeMultiplayerSnapshotMemoryImage saveImage;
- while(true){check(std::chrono::steady_clock::now()<deadline,"actual world/save/hash proof timed out");const int before=world->tick;const bool peerReady=marker(dir/(host?"client.input-ready":"host.input-ready"))>=before;
+ while(true){check(std::chrono::steady_clock::now()<deadline,"actual world/save/hash proof timed out");const int before=world->tick;const bool peerReady=evidence.progress.ready(dir/(host?"client.input-ready":"host.input-ready"),before);
   if(presentation)presentation->serviceWindow();
   auto pump=bridge->pump(host&&before<target&&peerReady&&(before!=SaveTick||saveCommitted),1);check(pump.succeeded,"original bridge failed at tick "+std::to_string(world->tick)+": "+pump.error);
   if (presentation && world->tick != before && (world->tick % 20 == 0 || world->tick == target))
