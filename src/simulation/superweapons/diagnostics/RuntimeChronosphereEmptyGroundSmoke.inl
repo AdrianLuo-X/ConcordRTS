@@ -13,7 +13,7 @@ bool runRuntimeChronosphereEmptyGroundSmoke(RuntimeWindowState& live, std::strin
         ? configured : "build/issue22_20_chronosphere_empty_ground";
     const char* selected = std::getenv("CONCORD_CHRONOSPHERE_EMPTY_GROUND_CASE");
     const std::string filter = selected ? selected : "";
-    std::filesystem::create_directories(output / "native-original");
+    std::filesystem::create_directories(output);
     std::string label, stage;
     const auto fail = [&](const std::string& why) {
         error = "Chronosphere empty ground " + label + " [" + stage + "]: " + why; return false;
@@ -53,13 +53,13 @@ bool runRuntimeChronosphereEmptyGroundSmoke(RuntimeWindowState& live, std::strin
         || rule->secondAnim != authored(raw.getValue("General", "ChronoBlastDest", "")))
         return fail("original Chronosphere pairing, charge, or stock types differ");
     const std::uint64_t rulesHash = original.getDetailRulesHash();
-    assets << "rule," << powerId << ",RechargeTime," << rechargeMinutes << ',' << live.report.rulesPath << ",0,0\n"
-        << "rule," << powerId << ",Range," << authored(raw.getValue(powerId, "Range", "")) << ',' << live.report.rulesPath << ",0,0\n"
-        << "unit,MTNK,Strength,300," << live.report.rulesPath << ",0,0\n"
-        << "building,GACSPH,Strength,750," << live.report.rulesPath << ",0,0\n"
-        << "building,NANRCT,Strength,1000," << live.report.rulesPath << ",0,0\n";
-    // Retain the actual MIX bytes/header, independently of the animation
-    // resolver. The original stock SHPs are only evidence, never rewritten.
+    assets << "rule," << powerId << ",RechargeTime," << rechargeMinutes << ",rules,0,0\n"
+        << "rule," << powerId << ",Range," << authored(raw.getValue(powerId, "Range", "")) << ",rules,0,0\n"
+        << "unit,MTNK,Strength,300,rules,0,0\n"
+        << "building,GACSPH,Strength,750,rules,0,0\n"
+        << "building,NANRCT,Strength,1000,rules,0,0\n";
+    // Verify archive entries in memory. The report needs a fingerprint and
+    // frame count, without local paths or copies of the animation files.
     std::set<std::string> animIds{rule->placementAnim, rule->firstAnim, rule->secondAnim, rule->launchAnim, rule->impactAnim};
     std::map<std::string, int> rawFrameCounts;
     for (const auto& anim : animIds) {
@@ -77,7 +77,8 @@ bool runRuntimeChronosphereEmptyGroundSmoke(RuntimeWindowState& live, std::strin
                 MixArchive archive; if (!archive.loadFromPath(path)) continue;
                 const auto* entry = archive.findEntryByName(filename); if (!entry) continue;
                 if (!archive.readEntryData(*entry, bytes, error)) return fail("original SHP read: " + error);
-                source = pathString(path) + "!" + filename; break;
+                source = directory;
+                break;
             }
             if (!source.empty()) break;
         }
@@ -86,9 +87,6 @@ bool runRuntimeChronosphereEmptyGroundSmoke(RuntimeWindowState& live, std::strin
         if (frames <= 0) return fail("original animation header invalid: " + anim);
         std::uint64_t fingerprint = 14695981039346656037ULL;
         for (const auto value : bytes) fingerprint = (fingerprint ^ value) * 1099511628211ULL;
-        std::ofstream file(output / "native-original" / filename, std::ios::binary);
-        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!file) return fail("original SHP evidence write");
         rawFrameCounts[anim] = frames;
         assets << "animation," << anim << ",Image," << image << ',' << source << ',' << fingerprint << ',' << frames << '\n';
     }
@@ -100,6 +98,8 @@ bool runRuntimeChronosphereEmptyGroundSmoke(RuntimeWindowState& live, std::strin
     }
     if (landTile < 0) return fail("original passable Clear TMP unavailable");
     assets << "terrain,Clear,TileIndex," << landTile << ",original-theater,0,0\n";
+    assets.flush();
+    if (!assets) return fail("asset metadata write");
     const RECT client{0, 0, 1024, 768}, viewport = runtimeMapViewport(client);
     const auto add = [&](RuntimeWindowState& s, const std::string& type, WorldObjectKind kind,
         RuntimeCellPoint cell, const std::string& owner) {

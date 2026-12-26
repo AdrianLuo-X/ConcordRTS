@@ -16,6 +16,11 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-26 · 支援能力充能与再次施放
+
+- 增加[支援能力周期测试](#support-cycle)，检查首次就绪、选点预览、保护到期和再次施放。
+- 超时空选点测试直接在内存中核验动画。素材表记录来源类别、内容指纹和帧数，省去本机路径和动画文件副本。
+
 ### 2026-12-26 · 间谍渗透与资金结算
 
 - 增加[间谍资金结算测试](#spy-credits)，检查重复下令、进入和建筑被毁的先后顺序，以及途中和结算后读档时的双方余额。
@@ -678,6 +683,39 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="support-cycle"></a>
+#### 核对支援能力何时可以再次施放
+
+使用[开局计时测试](#skirmish-timing-check)生成的普通配置。在单独的 PowerShell 会话里，把资源和地图参数指向自己准备的本地数据。这里用 `all01umd` 加载地图和资源，测试单独创建场景，采用遭遇战规则。
+
+```powershell
+$powers = $env:CONCORD_COMMAND_SMOKE_SUPPORT_POWERS_ONLY
+$charge = $env:CONCORD_COMMAND_SMOKE_SUPPORT_RECHARGE_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_SUPPORT_POWERS_ONLY = '1'
+    $env:CONCORD_COMMAND_SMOKE_SUPPORT_RECHARGE_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./local_data/resources/mix_exports/mapsmd03/all01umd.map
+    if ($LASTEXITCODE) { throw 'Support cycle test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_SUPPORT_POWERS_ONLY = $powers
+    $env:CONCORD_COMMAND_SMOKE_SUPPORT_RECHARGE_ONLY = $charge
+}
+```
+
+先看 `Support recharge` 行，确认施放后两秒的读档结果。再看 22 行 `Support cycle`，每项能力分别在 30 和 60 Hz 下运行。空闲充能期间只推进支援系统时钟，施放后推进实际效果直到能力退出生效状态。数值均为模拟步数。
+
+| 能力 | 每秒步数 | 首次就绪 `first` | 保护时长 `protected` | 停电时长 `blackout` | 两次下令间隔 `reuse` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 铁幕 | 30 | 9,000 | 1,500 | 0 | 9,000 |
+| 铁幕 | 60 | 18,000 | 3,000 | 0 | 18,000 |
+| 力场护盾 | 30 | 9,000 | 1,000 | 2,000 | 11,000 |
+| 力场护盾 | 60 | 18,000 | 2,000 | 4,000 | 22,000 |
+
+`reuse` 从接受首次施放命令开始计数。保护和充能可同时进行，力场护盾引发的停电会暂停充能。测试在就绪前一步尝试选点，确认系统拒绝提前使用，随后检查预览保持状态不变、再次施放被接受且充能归零。
 
 <a id="spy-credits"></a>
 #### 核对间谍进入建筑时的资金转移
