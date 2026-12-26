@@ -16,6 +16,11 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-27 · 视野和雷达
+
+- 新增[视野与雷达交叉测试](#visibility-channels)，覆盖开火揭示、雷达停电、共享视野、干扰和隐形。
+- 修正观察者测试的基地车转向与结算计时，补全建筑及潜艇测试的存档信息。
+
 ### 2026-12-26 · 工业工厂折扣与控制塔出售
 
 - 新增[工业工厂订单测试](#factory-plant-orders)，核对占领、供电不足、易主与出售时的计价和退款。
@@ -688,6 +693,37 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="visibility-channels"></a>
+#### 分开看目标、鼠标命中、攻击和小地图
+
+使用[开局计时测试](#skirmish-timing-check)生成的普通配置。准备本地资源和 `all01umd` 地图后，在没有其他专项开关的 PowerShell 会话里运行。测试用平地场景固定单位位置。
+
+```powershell
+$old = $env:CONCORD_COMMAND_SMOKE_VISIBILITY_CHANNELS_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_VISIBILITY_CHANNELS_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./local_data/resources/mix_exports/mapsmd03/all01umd.map
+    if ($LASTEXITCODE) { throw 'Visibility test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_VISIBILITY_CHANNELS_ONLY = $old
+}
+```
+
+核对输出中的 46 条采样。每轮交换两个开火点的先后次序，保存两处临时视野重叠时的状态。连续运行和读档分支都要在第 220 步失去第一处独有的视野，到第 250 步才失去交点的视野。
+
+| 场景 | 目标可见 `visible` | 鼠标命中 `pick` | 接受攻击令 `attack` | 小地图标记 `radar` |
+| --- | --- | --- | --- | --- |
+| 揭示圆的边缘 | 1 | 1 | 1 | 1 |
+| 雷达停电或正在启动 | 1 | 1 | 1 | 0 |
+| 两处临时视野均到期，未探索 | 0 | 0 | 0 | 0 |
+| 干扰范围内有盟友共享的直接视野 | 1 | 1 | 1 | 1 |
+| 地形可见，目标隐形 | 0 | 0 | 0 | 0 |
+
+`pick` 检查鼠标能否命中目标像素，不授予控制权。`attack` 核对攻击命令和目标编号，`inRange` 单列当前射程。测试直接读取侧栏标记像素。在 30 Hz 下，第 100 步恢复供电，雷达启动动画结束后第 150 步才显示标记。
 
 <a id="factory-plant-orders"></a>
 #### 核对工业工厂易主后的订单价格

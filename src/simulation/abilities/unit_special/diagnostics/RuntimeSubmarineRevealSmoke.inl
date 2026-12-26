@@ -28,6 +28,7 @@ bool runRuntimeSubmarineRevealSmoke(RuntimeWindowState& live,std::string& error)
             auto cell=mode=="missile"&&x>=78?*land:*water;cell.x=x;cell.y=y;cell.level=0;cell.cellIndex512=y*512+x;
             s.world.accessTerrainCells().push_back(cell);
         }
+        if (!prepareRuntimeFlatTestWalls(s, error)) return fail(error);
         WorldObjectInstance sub;sub.instanceId=1;sub.type=type;sub.kind=WorldObjectKind::Unit;sub.owner=s.economy.owner;
         sub.alive=true;sub.health=runtimeMaxHealthForObject(s,sub);sub.currentAmmo=-1;sub.mission="Guard";
         sub.x=sub.y=64;sub.cell=runtimeCellKey(64,64);sub.submerged=sub.cloaked=true;

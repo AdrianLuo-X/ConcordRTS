@@ -59140,6 +59140,7 @@ bool runRuntimeNumberImpassableRowsSemanticsProbe(
 #include "audio/events/diagnostics/RuntimeDiskContinuousAudioSmoke.inl"
 #include "audio/world/diagnostics/RuntimeWorldAudioDeviceLifecycleSmoke.inl"
 #include "audio/backend/diagnostics/RuntimeMciPathProducerSmoke.inl"
+#include "simulation/buildings/diagnostics/RuntimeFlatWallProjection.inl"
 #include "simulation/abilities/unit_special/diagnostics/RuntimeSubmarineRevealSmoke.inl"
 #include "simulation/movement/naval/diagnostics/RuntimeMarineSurfaceSmoke.inl"
 #include "simulation/movement/naval/diagnostics/RuntimeShipyardShoreSmoke.inl"
@@ -59180,7 +59181,6 @@ bool runRuntimeNumberImpassableRowsSemanticsProbe(
 #include "simulation/abilities/spawning/diagnostics/RuntimeSpawnedMissileWallsIssue25Smoke.inl"
 #include "simulation/combat/projectiles/diagnostics/RuntimeOverlayMissileWallsIssue25Smoke.inl"
 #include "ui/cursor/diagnostics/RuntimeYuriCursorSmoke.inl"
-#include "simulation/buildings/diagnostics/RuntimeFlatWallProjection.inl"
 #include "simulation/buildings/diagnostics/RuntimeControlledGarrisonSmoke.inl"
 #include "simulation/buildings/diagnostics/RuntimeRepairDepotPresentationSmoke.inl"
 #include "simulation/buildings/diagnostics/RuntimeRepairDepotActivitySmoke.inl"
@@ -59281,6 +59281,7 @@ bool runRuntimeNeutralBuildingPaletteRenderContractCheck(
 #include "ui/selection/diagnostics/RuntimeCombatantSelectionSmoke.inl"
 #include "simulation/movement/aircraft/diagnostics/RuntimeJumpjetKinematicsSmoke.inl"
 #include "simulation/combat/targeting/diagnostics/RuntimeFireRevealSmoke.inl"
+#include "simulation/vision/diagnostics/RuntimeVisibilityChannelsSmoke.inl"
 #include "simulation/combat/damage/diagnostics/RuntimePanicSmoke.inl"
 #include "simulation/abilities/unit_special/diagnostics/RuntimeIvanBombSmoke.inl"
 #include "simulation/buildings/diagnostics/RuntimeBuildingTimedBombPolicySmoke.inl"
@@ -61864,6 +61865,61 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
         std::string squidError;
         if (!runRuntimeSquidGrappleSmokeProbe(state, squidError)) {
             std::cerr << "Command smoke failed: " << squidError << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (const char* selector = std::getenv("CONCORD_COMMAND_SMOKE_VISIBILITY_CHANNELS_ONLY");
+        selector && std::strcmp(selector, "1") == 0) {
+        // Keep the native hit test and sidebar readback at the UI boundary.
+        const auto client = runtimeRenderPlacementNativeRect({0, 0, 1000, 700});
+        const auto viewport = runtimeMapViewport(client);
+        RuntimeBackBuffer buffer;
+        auto screen = GetDC(nullptr);
+        const bool ready = ensureRuntimeBackBuffer(buffer, screen, client.right, client.bottom);
+        if (screen) ReleaseDC(nullptr, screen);
+        if (!ready) {
+            std::cerr << "Visibility channels: sidebar buffer unavailable\n";
+            return 1;
+        }
+        struct Release {
+            RuntimeBackBuffer& surface;
+            ~Release() { releaseRuntimeBackBuffer(surface); }
+        } release{buffer};
+
+        const auto inspect = [&](auto& s) -> std::optional<std::pair<bool, bool>> {
+            centerRuntimeCameraOnCell(s, client, {64, 64});
+            const auto& projected = runtimeProjectedObjectsForViewport(s, viewport);
+            bool picked = false;
+            for (const auto& item : projected) {
+                if (!item.object || item.object->instanceId != 1) continue;
+                const auto bounds = runtimeRenderPlacementNativeRect(item.bounds);
+                for (int y = std::max(viewport.top, bounds.top); y < std::min(viewport.bottom, bounds.bottom) && !picked; ++y) {
+                    for (int x = std::max(viewport.left, bounds.left); x < std::min(viewport.right, bounds.right); ++x) {
+                        const auto* hit = findProjectedObjectAtPoint(projected, {x, y});
+                        if (hit && hit->object && hit->object->instanceId == 1) { picked = true; break; }
+                    }
+                }
+            }
+
+            const auto projection = buildRuntimeRadarProjection(s);
+            const auto interior = runtimeRadarInteriorRect(runtimeRadarRect(runtimeSidebarRect(client)));
+            auto center = runtimeRadarDxyPoint(64, 64, projection.fullMapWidth);
+            center.y += 1.0;
+            if (!projection.valid || !runtimeRadarProjectionContains(projection, center))
+                return std::nullopt;
+            const auto pixel = runtimeRadarPointFromDxy(runtimeRadarLayout(interior, projection), projection, center);
+            const auto tint = RGB(239, 13, 113);
+            s.ownerRemapColors["russians"] = tint;
+            PatBlt(buffer.memoryDc, 0, 0, client.right, client.bottom, BLACKNESS);
+            drawRuntimeSidebar(buffer.memoryDc, client, s);
+            const auto value = GetPixel(buffer.memoryDc, pixel.x, pixel.y);
+            if (value == CLR_INVALID) return std::nullopt;
+            return std::pair{picked, value == tint};
+        };
+        std::string error;
+        if (!runRuntimeVisibilityChannelsSmoke(state, inspect, error)) {
+            std::cerr << error << '\n';
             return 1;
         }
         return 0;

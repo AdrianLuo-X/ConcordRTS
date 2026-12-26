@@ -13,7 +13,7 @@ bool runRuntimeObserverSmoke(const RuntimeConfig& config, std::string& error) {
     std::filesystem::create_directories(root, directoryError);
     if (directoryError) return fail("cannot create output directory");
     int cases = 0;
-    for (bool aiEnabled : {false, true}) for (bool shortGame : {false, true}) {
+    for (bool aiEnabled : {true, false}) for (bool shortGame : {false, true}) {
         scene = std::string(aiEnabled ? "AI-on" : "AI-off")
             + (shortGame ? "-short" : "-full");
         auto storage = std::make_unique<RuntimeWindowState>();
@@ -121,12 +121,47 @@ bool runRuntimeObserverSmoke(const RuntimeConfig& config, std::string& error) {
             return fail("UI dispatch let an observer stop/move an inspected combatant without recording");
         state.multiplayerIntentRouter.setCaptureCallback({});
         state.selectedObjectIds.clear();
-        for (state.tick = 1; state.tick <= 30; ++state.tick) {
-            advanceRuntimeComputerAi(state);
-            advanceRuntimeSkirmishOutcome(state);
+        // AI requests deployment before the chassis finishes turning. Verify
+        // each request, the turn duration and the exact tick of the transformation.
+        const int hz = state.config.fixedTickHz;
+        const int limit = std::max(30, runtimeRuleFramesToTicks(30, hz));
+        const std::array<std::string, 2> houses{first, second};
+        std::array<int, 2> due{}, deployed{};
+        const auto step = [](RuntimeProductionHostState& match) {
+            RuntimeSnapshotActiveStateScope active(match);
+            ++match.tick;
+            advanceRuntimeSimulation(match, false);
+        };
+        while (state.tick < limit) {
+            step(state);
             if (state.skirmishMatchFinished || liveObjects(state, observer) != 0)
                 return fail("empty observer house ended the game or acquired initial units");
+            if (!aiEnabled) continue;
+            for (std::size_t i = 0; i < houses.size(); ++i) {
+                const bool yard = runtimeOwnerHasConstructionYard(state, houses[i]);
+                if (yard && !deployed[i]) deployed[i] = state.tick;
+                if (!yard && !due[i]) {
+                    for (const auto& unit : state.world.getObjects()) {
+                        if (!unit.alive || unit.owner != houses[i] || !runtimeMissionIsMcvDeployPending(unit)) continue;
+                        const auto* type = findRuntimeUnitType(state.rules, unit);
+                        if (!type || type->rot <= 0) return fail("missing vehicle rotation");
+                        const int desired = runtimeMcvResolvedDeployFacing(state, unit, *type);
+                        const int delta = std::abs(unit.facing - desired);
+                        const int frames = std::min(delta, 256 - delta) / type->rot;
+                        const int begin = state.tick + 1;
+                        due[i] = std::max(begin, runtimeRuleFramesToTicks(runtimeRuleFrameAtTick(begin, hz) + frames, hz)) + 1;
+                        std::cout << "Observer deploy slot=" << i << " order=" << state.tick
+                                  << " turnFrames=" << frames << " due=" << due[i] << '\n';
+                    }
+                }
+                if (state.tick == 30)
+                    std::cout << "Observer checkpoint slot=" << i << " hz=" << hz << " yard=" << yard
+                              << " due=" << due[i] << '\n';
+                if ((!yard && !due[i] && state.tick >= 30) || (due[i] && yard != (state.tick >= due[i])))
+                    return fail("deployment timing at tick " + std::to_string(state.tick));
+            }
         }
+        if (aiEnabled) std::cout << "Observer yards hz=" << hz << " ticks=" << deployed[0] << ',' << deployed[1] << '\n';
         if (aiEnabled && (!runtimeOwnerHasConstructionYard(state, first)
                 || !runtimeOwnerHasConstructionYard(state, second)))
             return fail("computers stopped their opening deployment while watched");
@@ -161,14 +196,17 @@ bool runRuntimeObserverSmoke(const RuntimeConfig& config, std::string& error) {
         refreshRuntimeMultiplayerPlayerIntentAuthority(*restored);
         if (restored->multiplayerIntentRouter.mayIssueAuthoritativeIntent())
             return fail("loaded observer regained command authority");
-        restored->tick = 40;
-        advanceRuntimeSkirmishOutcome(*restored);
+        for (int tick = 0; tick < 10; ++tick) step(*restored);
         if (restored->skirmishMatchFinished) return fail("loaded observer immediately loses");
+        // Outcome checks run on multiples of ten. Advance the effects and
+        // lighting clocks as well, including on the final elimination tick.
+        while ((restored->tick + 1) % 10 != 0) step(*restored);
+        if (restored->skirmishMatchFinished) return fail("premature result before elimination");
         for (auto& object : restored->world.accessObjects()) if (object.owner == second) {
             object.alive = false; object.health = 0;
         }
-        restored->tick = 50;
-        if (!advanceRuntimeSkirmishOutcome(*restored) || !restored->skirmishMatchFinished
+        step(*restored);
+        if (!restored->skirmishMatchFinished
                 || restored->skirmishVictory || restored->skirmishResult != "MATCH COMPLETE")
             return fail("last surviving combatant did not finish the watched match neutrally");
         const std::string finishedPath = pathString(root / (scene + "-complete.ini"));

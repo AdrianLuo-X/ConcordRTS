@@ -28,6 +28,7 @@ bool runRuntimeBuildingRevealSmoke(const RuntimeConfig& config, std::string& err
         TerrainCell cell; cell.x = x; cell.y = y; cell.cellIndex512 = y * 512 + x; cell.tileIndex = 0;
         state.world.accessTerrainCells().push_back(cell);
     }
+    if (!prepareRuntimeFlatTestWalls(state, error)) return fail(error);
     state.terrainByCell = buildRuntimeTerrainLookup(state.world);
     const auto add = [&](const std::string& type, const std::string& owner, int x, int y, bool structure) {
         WorldObjectInstance object;
