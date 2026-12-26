@@ -1,6 +1,6 @@
 // Included after the shared simulation/command/save implementations.
 // Increment this identity whenever deterministic simulation semantics change.
-constexpr const char* runtimeMatchReplaySimulationVersion = "ConcordRTS/ReplaySimulation/46";
+constexpr const char* runtimeMatchReplaySimulationVersion = "ConcordRTS/ReplaySimulation/47";
 
 bool runtimeViewingMatchReplay(const RuntimeWindowState& state) {
     return state.matchReplayViewing;

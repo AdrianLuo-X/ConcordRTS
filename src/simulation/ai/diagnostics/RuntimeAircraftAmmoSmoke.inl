@@ -40,7 +40,43 @@ bool runRuntimeAircraftAmmoSmoke(const RuntimeConfig& config,std::string& error)
             trace<<"tick,event,ammo,airborne,mission,reloadRemaining\n";}
         const auto record=[&](const char* event){const auto* p=findObjectById(s,id);
             if(trace)trace<<s.tick<<','<<event<<','<<p->currentAmmo<<','<<p->airborne<<','<<p->mission<<','<<s.aircraftServices.remainingReloadTicks(hostId)<<'\n';};
-        const auto step=[&](RuntimeWindowState& state){++state.tick;advanceRuntimeSimulation(state,false);completeRuntimeWorldRefresh(state);};
+        int lastLaunch = -1, missile = -1, launched = -1, hit = -1, expired = -1, goal = -1;
+        std::string firedWeapon;
+        bool duplicate = false;
+        const auto identify = [&](const RuntimeProjectileEffect& p) {
+            if (p.generation || p.attackerObjectId != id || p.targetObjectId != goal || goal < 0) return false;
+            if (missile < 0) {
+                missile = p.actorId;
+                launched = p.spawnTick;
+                firedWeapon = p.weaponId;
+                std::cout << "Sortie launch " << type << " rank=" << rank << " hz=" << hz
+                    << " instant=" << instant << " tick=" << launched
+                    << " gap=" << (lastLaunch < 0 ? -1 : launched - lastLaunch)
+                    << " weapon=" << firedWeapon << " slot=" << p.weaponSlot
+                    << " from=" << p.sourceX << ',' << p.sourceY << ',' << p.sourceZ << '\n';
+                lastLaunch = launched;
+            } else if (p.actorId != missile) duplicate = true;
+            return missile == p.actorId;
+        };
+        s.runtimeProjectileImpactObserver = [&](const RuntimeProjectileEffect& p, bool after) {
+            if (after || !identify(p)) return;
+            if (hit >= 0) duplicate = true;
+            hit = s.tick;
+            std::cout << "Sortie impact tick=" << hit << " at=" << p.toCell.x << ',' << p.toCell.y
+                << ',' << p.toLevel << '\n';
+        };
+        const auto step = [&](RuntimeWindowState& state) {
+            ++state.tick;
+            advanceRuntimeSimulation(state, false);
+            completeRuntimeWorldRefresh(state);
+            if (&state != &s) return;
+            bool active = false;
+            for (const auto& p : s.projectiles) if (identify(p)) active = true;
+            if (!active && missile >= 0 && expired < 0) {
+                expired = s.tick;
+                std::cout << "Sortie expired tick=" << expired << '\n';
+            }
+        };
         const auto checkPips=[&](int expected){s.selectedObjectIds={id};
             const auto& ui=materializeRuntimeUiStateSnapshot(s);const auto display=runtimeCargoPipDisplayForObject(s,*findObjectById(s,id));
             if(ui.selectedAmmoCapacity!=1||ui.selectedAmmoCurrent!=expected||ui.selectedPipTotal!=1||ui.selectedPipFilled!=expected
@@ -74,6 +110,8 @@ bool runRuntimeAircraftAmmoSmoke(const RuntimeConfig& config,std::string& error)
             target->buildAnimTicksRemaining=0;s.selectedObjectIds={id};
             if(!dispatchRuntimeTargetOrderFromUi(s,RuntimeMultiplayerGameplayTargetOrderKind::Primary,{target->x,target->y},target))
                 return fail("ready aircraft attack rejected");
+            goal = targetId;
+            launched = missile = hit = expired = -1;
             bool fired=false;int firingTicks=0;
             for(int n=0;n<hz*30;++n){step(s);firingTicks+=s.actionSummary.attacksThisTick;plane=findMutableObjectById(s,id);
                 if(plane->currentAmmo==0){fired=true;break;}}
@@ -141,6 +179,8 @@ bool runRuntimeAircraftAmmoSmoke(const RuntimeConfig& config,std::string& error)
                 if(sortie==0&&n==interval/2&&!roundtrip())return fail("mid-reload full save: "+error);}
             if(!ready||reloadTick-landingTick<interval-1||reloadTick-landingTick>interval+1)
                 return fail("docked reload does not follow the original interval: "+std::to_string(reloadTick-landingTick)+" expected "+std::to_string(interval));
+            if (duplicate || launched < 0 || firedWeapon != weapon->id || hit < launched || expired != hit)
+                return fail("expected one stored round, one impact and retirement on impact");
             ++reloads;record("reloaded");if(!checkPips(1))return fail("reloaded ammunition indicator");
             if(sortie==0&&!capture("reloaded"))return fail("reloaded frame: "+error);
             for(int n=0;n<12;++n){step(s);if(findObjectById(s,id)->currentAmmo!=1)return fail("stored ammo did not remain capped");}

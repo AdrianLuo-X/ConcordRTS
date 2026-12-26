@@ -573,7 +573,11 @@ void mixRuntimeComputerMiningHash(
 
 `runtimeBuildingPowerAtHealth(building, object, health)` 允许按已采样的生命计算发电，不修改世界对象。普通电网刷新会丢弃旧采样。若维修已改变发电但本步的电网刷新已经结束，存档在 `[Repairs]` 中用可选的 `GridSampleCount` 和从零编号的 `GridSampleN` 保存对象编号与采样生命。读取时检查对象、可维修性、生命范围、单次维修上限和重复编号。没有这些字段的旧存档按载入时的生命重算。
 
-联机兼容清单版本为 161，回放模拟标识为 `ConcordRTS/ReplaySimulation/46`。回放封包版本仍为 1。
+## 移动射击与模拟兼容性
+
+[炮塔朝向更新](src/runtime/session/RuntimeSessionCombat.cpp)会保留移动中为射击而开始的转向。若当前模拟步没有继续瞄准，炮塔可以按原有规则转回车身方向。移动命令保持有效。
+
+联机兼容清单版本为 162，回放模拟标识为 `ConcordRTS/ReplaySimulation/47`，回放封包版本仍为 1。联机各端应使用相同的模拟版本。旧回放请使用录制时的版本播放。
 
 ## 经济与生产固定步
 

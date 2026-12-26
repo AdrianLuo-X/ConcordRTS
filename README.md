@@ -16,6 +16,12 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-26 · 移动射击与弹道测试
+
+- 修复车辆行驶时炮塔反复回正，导致侧方敌人一直在射程内却无法开火的问题。敌人离开后，车辆继续执行原来的移动命令。
+- 新增[射程与弹道测试](#weapon-timeline)，逐发查看武器选择、发射位置、间隔、命中与失效时刻。飞机弹药测试也会记录每次出击的弹体轨迹起点和结算位置。
+- 移动射击会影响战斗结果，联机各端请使用相同版本。旧回放请使用录制时的版本播放。
+
 ### 2026-12-26 · 守点单位恢复警戒
 
 - 修复守点单位仍在指定位置、自动攻击已经结束时，任务仍显示为攻击的问题。单位会保留守点命令，并在敌人返回时重新索敌。
@@ -651,6 +657,39 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="weapon-timeline"></a>
+#### 运行射程与弹道测试
+
+使用[开局计时测试](#skirmish-timing-check)生成的普通离线配置。关闭无冷却、模组和自定义模式规则，用自己有权使用的地图与资源替换示例路径。测试需要包含平地的地形集，在内存中布置场景，每秒推进 30 个模拟步。
+
+```powershell
+$folder = New-Item -ItemType Directory -Path ./results/weapon-01 -ErrorAction Stop
+$log = Join-Path $folder.FullName 'weapon.txt'
+$previous = $env:CONCORD_COMMAND_SMOKE_WEAPON_TIMELINE_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_WEAPON_TIMELINE_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./maps/duel.map | Out-File -FilePath $log -Encoding utf8 -NoClobber
+    if ($LASTEXITCODE) { throw 'Weapon timeline test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_WEAPON_TIMELINE_ONLY = $previous
+}
+Select-String -Path $log -Pattern '^Weapon case ', '^Launch ', '^Impact ', '^Expired ', '^Resume move ', '^Weapon timeline '
+```
+
+同一场景内，按 `id` 关联发射、命中结算与失效记录。`from` 给出模拟发射坐标，`gap` 表示与前一发相隔的模拟步数。首发的 `gap` 为 `-1`。`Impact` 记录结算位置，目标已离场时也可能在最后的瞄准点结算。
+
+| 场景 | 本次普通规则下的观测 |
+| --- | --- |
+| 射程边界 | 在 5、6、17、18 格处原地准备，第 121 步离架。4 格时先后退，19 格时先前进。 |
+| 移动射击 | 正前方目标在第 18 步触发开火，侧方目标在第 38 步触发开火。若敌人在第 30 步离场，炮塔在第 50 步回正，车辆继续移动。 |
+| 武器切换 | 同一辆车攻击地面和空中目标时分别选用主、副武器。对地两轮连射的发射时刻是 1、7、167、173。 |
+| 目标移动 | 同一组制导弹对固定目标在第 59、65 步结算，追踪沿路径横穿的目标时在第 60、66 步结算。 |
+
+测试还覆盖地面高度差和首发后目标离场。全部通过时末行包含 `Weapon timeline cases=18 shots=25 failed=0`。
 
 <a id="guard-timeline"></a>
 #### 运行警戒与索敌测试

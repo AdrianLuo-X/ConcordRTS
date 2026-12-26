@@ -5000,6 +5000,16 @@ bool advanceRuntimeIdleWeaponFacings(RuntimeProductionHostState& state) {
             continue;
         }
 
+        // Opportunity fire aims before the idle pass without replacing the
+        // move order. Do not redirect that same turn back toward the hull.
+        // Once aiming stops, the clock is no longer sampled on this tick.
+        if (behaviorIt != state.behaviors.end()
+            && behaviorIt->second.kind == RuntimeBehaviorKind::Move
+            && unit && unit->opportunityFire && !unit->noMovingFire
+            && object.turretFacingClock.active() && object.turretFacingClock.lastTick == state.tick) {
+            continue;
+        }
+
         const int previousFacing = object.turretFacing;
         const bool previousClockActive = object.turretFacingClock.active();
         (void)updateRuntimeWeaponFacingTowardBody(state, object);

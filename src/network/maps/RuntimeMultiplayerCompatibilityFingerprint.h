@@ -7,10 +7,10 @@
 #include <string>
 #include <vector>
 
-// Bump for incompatible gameplay as well as wire changes. Version 161
-// accounts for generator damage when simulating power and production.
+// Bump for incompatible gameplay as well as wire changes. Version 162
+// preserves turret turns for opportunity fire while a vehicle is moving.
 inline constexpr std::uint16_t
-    runtimeMultiplayerCompatibilityManifestVersion = 161U;
+    runtimeMultiplayerCompatibilityManifestVersion = 162U;
 inline constexpr std::uint16_t
     runtimeMultiplayerContentFingerprintVersion = 1U;
 inline constexpr std::size_t
