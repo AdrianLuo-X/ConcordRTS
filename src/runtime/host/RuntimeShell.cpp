@@ -59391,6 +59391,7 @@ bool runRuntimeNeutralBuildingPaletteRenderContractCheck(
 #include "simulation/ai/diagnostics/RuntimeAircraftAmmoSmoke.inl"
 #include "simulation/ai/diagnostics/RuntimeAirportLossSmoke.inl"
 #include "simulation/ai/diagnostics/RuntimeAirportCapacitySmoke.inl"
+#include "simulation/abilities/psionic/diagnostics/RuntimeSpyCreditSmoke.inl"
 #include "ui/selection/diagnostics/RuntimeAircraftSelectionSmoke.inl"
 #include "simulation/abilities/chrono/diagnostics/RuntimeTemporalAlliesSmoke.inl"
 #include "simulation/abilities/chrono/diagnostics/RuntimeTemporalFrozenUiSmoke.inl"
@@ -61077,6 +61078,15 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
         selector && std::strcmp(selector, "1") == 0) {
         std::string error;
         if (!runRuntimeAirportCapacitySmoke(makeProductionProbe, error)) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (const char* selector = std::getenv("CONCORD_COMMAND_SMOKE_SPY_CREDIT_ONLY");
+        selector && std::strcmp(selector, "1") == 0) {
+        std::string error;
+        if (!runRuntimeSpyCreditSmoke(makeProductionProbe, error)) {
             std::cerr << error << '\n';
             return 1;
         }

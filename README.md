@@ -16,6 +16,10 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-26 · 间谍渗透与资金结算
+
+- 增加[间谍资金结算测试](#spy-credits)，检查重复下令、进入和建筑被毁的先后顺序，以及途中和结算后读档时的双方余额。
+
 ### 2026-12-26 · 两栖运输与盟友载员
 
 - 增加[两栖运输测试](#ferry-order)，按车辆实际上船的先后核对靠岸放行顺序。跨水域读档和深水卸载尝试均须保留舱单。
@@ -674,6 +678,37 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="spy-credits"></a>
+#### 核对间谍进入建筑时的资金转移
+
+使用[开局计时测试](#skirmish-timing-check)生成的普通离线配置。关闭无冷却，指定本地资源目录和仓库中的测试地图。间谍、仓库和转移比例由测试在内存中单独设置。
+
+```powershell
+$previous = $env:CONCORD_COMMAND_SMOKE_SPY_CREDIT_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_SPY_CREDIT_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./tests/fixtures/aircraft_motion_flat_lake.map
+    if ($LASTEXITCODE) { throw 'Spy credit test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_SPY_CREDIT_ONLY = $previous
+}
+```
+
+派出方起始有 100 点，仓库方有 1,003 点。向同一名间谍连续下达两次进入命令。抵达前双方余额应保持不变。进入时按仓库方余额的 25% 向下取整，一次转移 250 点。间谍被消耗后，再次尝试结算也应保持双方余额为 350 和 753。
+
+先记录正常进入的模拟步号，再从途中存档恢复，在该步的移动处理前摧毁仓库，此时应保留间谍，转移金额为 0。另一组在同一步先进入再摧毁仓库，转移金额仍为 250。测试还会加载结算后的存档，继续核对两秒。
+
+| 每秒模拟步数 | 途中存档 `saved` | 正常进入 `arrival` | 核对至 `checkedThrough` |
+| ---: | ---: | ---: | ---: |
+| 15 | 53 | 190 | 220 |
+| 30 | 104 | 377 | 437 |
+| 60 | 207 | 753 | 873 |
+
+本次两轮的三行 `Spy credits` 输出一致。表中时刻和 25% 比例只适用于这个测试场景。
 
 <a id="ferry-order"></a>
 #### 核对两栖运输的装卸顺序
