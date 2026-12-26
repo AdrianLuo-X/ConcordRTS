@@ -40,6 +40,10 @@ inline std::uint64_t runtimeDetailRulesHash(const RulesDatabase& rules) {
     for (const auto& id : base.refineryTypes) out << ' ' << std::quoted(id);
     out << '\n' << base.harvesterTypes.size();
     for (const auto& id : base.harvesterTypes) out << ' ' << std::quoted(id);
+    for (const auto& ids : base.defenseTypes) {
+        out << '\n' << ids.size();
+        for (const auto& id : ids) out << ' ' << std::quoted(id);
+    }
     out << '\n';
     const auto& tactics = rules.getComputerTacticsRules();
     for (std::size_t difficulty = 0; difficulty < 3; ++difficulty)

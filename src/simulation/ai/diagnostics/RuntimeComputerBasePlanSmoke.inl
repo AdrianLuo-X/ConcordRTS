@@ -1,3 +1,5 @@
+#include "RuntimeBaseDefenseSelectionSmoke.inl"
+
 bool runRuntimeComputerBasePlanSmoke(const RuntimeConfig& config, std::string& error) {
     std::cout << std::unitbuf;
     const auto fail = [&](const std::string& why) { error = "AI base targets: " + why; return false; };
@@ -85,6 +87,15 @@ bool runRuntimeComputerBasePlanSmoke(const RuntimeConfig& config, std::string& e
             << m.techCenters << ',' << ai.credits << '\n';
         return m;
     };
+    const auto overrideRules = [&](RuntimeWindowState& s, const std::string& overlay) {
+        IniFile base, extra;
+        if (!base.loadFromFile("local_data/rulesmd.ini") || !extra.loadFromString(overlay)) return false;
+        base.appendFrom(extra);
+        return s.rules.loadFromIni(base);
+    };
+    if (const char* only = std::getenv("CONCORD_AI_DEFENSE_SELECTION_ONLY");
+        only && std::strcmp(only, "1") == 0)
+        return runRuntimeBaseDefenseSelectionSmoke(make, step, overrideRules, key, error);
     const auto refineryCount = [](const RuntimeComputerAiMetrics& m, bool slave) {
         return slave ? m.slaveMiners : m.ordinaryRefineries;
     };
@@ -174,12 +185,6 @@ bool runRuntimeComputerBasePlanSmoke(const RuntimeConfig& config, std::string& e
             ++cases;
         }
     }
-    const auto overrideRules = [&](RuntimeWindowState& s, const std::string& overlay) {
-        IniFile base, extra;
-        if (!base.loadFromFile("local_data/rulesmd.ini") || !extra.loadFromString(overlay)) return false;
-        base.appendFrom(extra);
-        return s.rules.loadFromIni(base);
-    };
     // Actual builds using non-stock counts, including zero-defense plans.
     for (int side = 0; side < 3; ++side) for (int d = 0; d < 3; ++d) {
         auto box = make(countries[side], difficulties[d], 30); auto& s = *box;

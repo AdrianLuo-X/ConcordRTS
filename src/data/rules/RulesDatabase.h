@@ -55,6 +55,8 @@ struct ComputerBaseBuildingRules {
     std::array<int, 3> extraRefineries{2, 1, 0};
     std::vector<std::string> refineryTypes{"NAREFN", "GAREFN", "YAREFN"};
     std::vector<std::string> harvesterTypes{"HARV", "CMIN"};
+    // Preference order by planning side, independent of difficulty quotas.
+    std::array<std::vector<std::string>, 3> defenseTypes;
 };
 
 struct ComputerTacticsRules {

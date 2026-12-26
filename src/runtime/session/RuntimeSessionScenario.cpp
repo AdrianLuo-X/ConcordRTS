@@ -9744,6 +9744,23 @@ bool runtimeComputerAiBuildingCountsAsDefense(const BuildingType& building) {
             == RuntimeBuildKind::Defense;
 }
 
+// Some listed combat buildings need an occupant and have no weapon or
+// power drain of their own. Charge the same slot on selection and recount.
+static bool runtimeComputerAiDefenseForSide(
+    const ComputerBaseBuildingRules& rules,
+    const RuntimeComputerAiState& ai,
+    const BuildingType& building) {
+    if (runtimeComputerAiBuildingCountsAsDefense(building)) return true;
+    if (building.wall || toUpperAsciiLocal(building.buildCat) != "COMBAT") return false;
+    const int side = runtimeBasePlanningSideForCountry(ai.country);
+    if (side < 0 || side >= static_cast<int>(rules.defenseTypes.size())) return false;
+    const auto& ids = rules.defenseTypes[side];
+    const auto type = toUpperAsciiLocal(building.id);
+    return std::any_of(ids.begin(), ids.end(), [&](const auto& id) {
+        return toUpperAsciiLocal(id) == type;
+    });
+}
+
 RuntimeComputerAiMetrics runtimeComputerAiMetrics(
     const RuntimeGameSessionState& state,
     const RuntimeComputerAiState& ai) {
@@ -9812,7 +9829,7 @@ RuntimeComputerAiMetrics runtimeComputerAiMetrics(
         if (type == "GATECH" || type == "NATECH" || type == "YATECH") {
             ++metrics.techCenters;
         }
-        if (runtimeComputerAiBuildingCountsAsDefense(*building)) {
+        if (runtimeComputerAiDefenseForSide(state.rules.getComputerBaseBuildingRules(), ai, *building)) {
             ++metrics.defenses;
         }
         if (!buildingSuperWeapons(*building).empty()) {
@@ -9823,6 +9840,7 @@ RuntimeComputerAiMetrics runtimeComputerAiMetrics(
 }
 
 std::vector<std::string> runtimeComputerAiStructureCandidates(
+    const ComputerBaseBuildingRules& rules,
     const RuntimeComputerAiState& ai,
     RuntimeComputerAiStructureRole role) {
     const bool yuri = runtimeCountryIsYuri(ai.country);
@@ -9852,10 +9870,11 @@ std::vector<std::string> runtimeComputerAiStructureCandidates(
         return yuri ? std::vector<std::string>{"NAPSIS"}
             : soviet ? std::vector<std::string>{"NARADR"}
             : std::vector<std::string>{"GAAIRC", "AMRADR"};
-    case RuntimeComputerAiStructureRole::Defense:
-        return yuri ? std::vector<std::string>{"YAGGUN", "YAPSYT"}
-            : soviet ? std::vector<std::string>{"NALASR", "NASAM", "TESLA"}
-            : std::vector<std::string>{"GAPILL", "NASAM", "ATESLA"};
+    case RuntimeComputerAiStructureRole::Defense: {
+        const int side = runtimeBasePlanningSideForCountry(ai.country);
+        if (side < 0 || side >= static_cast<int>(rules.defenseTypes.size())) return {};
+        return rules.defenseTypes[side];
+    }
     case RuntimeComputerAiStructureRole::Tech:
         return yuri ? std::vector<std::string>{"YATECH"}
             : soviet ? std::vector<std::string>{"NATECH"}
@@ -9932,10 +9951,15 @@ std::optional<RuntimeBuildCatalogItem> runtimeComputerAiSelectStructureForRole(
             return item;
         }
     }
+    const auto& rules = state.rules.getComputerBaseBuildingRules();
     const auto candidates = role == RuntimeComputerAiStructureRole::Refinery
-        ? state.rules.getComputerBaseBuildingRules().refineryTypes
-        : runtimeComputerAiStructureCandidates(ai, role);
+        ? rules.refineryTypes
+        : runtimeComputerAiStructureCandidates(rules, ai, role);
     for (const std::string& typeId : candidates) {
+        if (role == RuntimeComputerAiStructureRole::Defense) {
+            const auto* building = findRuntimeBuildingTypeById(state.rules, typeId);
+            if (!building || !runtimeComputerAiDefenseForSide(rules, ai, *building)) continue;
+        }
         const std::optional<RuntimeBuildCatalogItem> item =
             runtimeComputerAiBuildItem(state, typeId, ai.owner);
         if (item.has_value() && runtimeComputerAiItemAllowed(state, ai, *item)) {

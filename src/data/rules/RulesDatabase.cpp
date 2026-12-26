@@ -2747,6 +2747,11 @@ bool RulesDatabase::loadFromIni(const IniFile& ini) {
     readDifficultyCounts("SovietBaseDefenseCounts", computerBaseBuildingRules_.sovietDefenseCounts);
     readDifficultyCounts("ThirdBaseDefenseCounts", computerBaseBuildingRules_.thirdDefenseCounts);
     readDifficultyCounts("AIExtraRefineries", computerBaseBuildingRules_.extraRefineries);
+    const std::array<const char*, 3> defenseKeys{
+        "AlliedBaseDefenses", "SovietBaseDefenses", "ThirdBaseDefenses"
+    };
+    for (std::size_t side = 0; side < defenseKeys.size(); ++side)
+        computerBaseBuildingRules_.defenseTypes[side] = splitList(ini.getValue("AI", defenseKeys[side], ""));
     computerBaseBuildingRules_.refineryTypes = splitList(
         ini.getValue("AI", "BuildRefinery", "NAREFN,GAREFN,YAREFN"));
     computerBaseBuildingRules_.harvesterTypes = splitList(

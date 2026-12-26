@@ -9122,6 +9122,7 @@ RuntimeComputerAiMetrics runtimeComputerAiMetrics(
     const RuntimeComputerAiState& ai);
 
 std::vector<std::string> runtimeComputerAiStructureCandidates(
+    const ComputerBaseBuildingRules& rules,
     const RuntimeComputerAiState& ai,
     RuntimeComputerAiStructureRole role);
 

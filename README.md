@@ -16,6 +16,11 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-27 · AI 防御建筑选择
+
+- 支持按阵营读取防御建筑优先顺序和地图覆盖，修正无武器战斗建筑的防御计数。
+- 新增[防御建筑筛选和落地测试](#defense-selection)，检查建造条件、扣款和被毁后的补建。
+
 ### 2026-12-27 · 视野和雷达
 
 - 新增[视野与雷达交叉测试](#visibility-channels)，覆盖开火揭示、雷达停电、共享视野、干扰和隐形。
@@ -693,6 +698,35 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="defense-selection"></a>
+#### AI 防御建筑的筛选和落地
+
+基地规划从合并后的 `[AI]` 节读取各阵营的候选顺序。盟军用 `AlliedBaseDefenses`，苏军用 `SovietBaseDefenses`，第三阵营用 `ThirdBaseDefenses`。地图可以覆盖这些列表。难度对应的数量仍由 `[General]` 中的防御数量参数决定。
+
+特殊解锁优先。常规选择跳过不存在的建筑、无关类型和未满足建造条件的条目。列表耗尽后仍可搜索其他合格防御建筑。名单中的无武器战斗建筑也占用防御名额。联机双方需要使用相同的规则和候选顺序。
+
+在项目根目录准备本地规则与地图，并按[开局计时测试](#skirmish-timing-check)生成普通配置。在新的 PowerShell 会话中运行以下命令。每次使用新的输出目录。
+
+```powershell
+$out = Join-Path $PWD ("results/defense-" + [guid]::NewGuid().ToString("N"))
+try {
+    $env:CONCORD_COMMAND_SMOKE_AI_BUILDING_TARGETS_ONLY = '1'
+    $env:CONCORD_AI_DEFENSE_SELECTION_ONLY = '1'
+    $env:CONCORD_AI_BUILDING_TARGETS_DIR = $out
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./local_data/resources/mix_exports/multimd/xtn04t2.map
+    if ($LASTEXITCODE) { throw 'Defense selection test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_AI_BUILDING_TARGETS_ONLY = $null
+    $env:CONCORD_AI_DEFENSE_SELECTION_ONLY = $null
+    $env:CONCORD_AI_BUILDING_TARGETS_DIR = $null
+}
+```
+
+测试在平地上分别放入空中、装甲和步兵目标，另用内存中的规则覆盖检查候选次序。查看 `Candidate` 的过滤原因、`Defense` 的可建集合和 `Placed` 的订单、实际类型、坐标和花费。可用 `construction-records.csv` 复核建造顺序。标准测试应输出 `Defense selection orders=10 mismatches=0`。敌军类别用于控制对照条件，首座防御仍按可用顺序选择。
 
 <a id="visibility-channels"></a>
 #### 分开看目标、鼠标命中、攻击和小地图
