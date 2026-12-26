@@ -25,6 +25,7 @@ bool runRuntimeMagnetronGameplaySmoke(RuntimeWindowState& live,std::string& erro
             s.mapFacts.cellIndexLookup.emplace(facts.cellIndex,s.mapFacts.cells.size());
             s.mapFacts.cells.push_back(facts);
         }
+        if (!prepareRuntimeFlatTestWalls(s, error)) return fail(label + " wall projection: " + error);
         const auto add=[&](RuntimeBuildKind kind,const std::string& type,const std::string& owner,RuntimeCellPoint cell) {
             auto* object=addRuntimeObjectInstance(s,kind,type,cell);if(!object)return -1;
             object->owner=owner;object->mission="Sleep";object->weaponCooldownTicksRemaining=100000;

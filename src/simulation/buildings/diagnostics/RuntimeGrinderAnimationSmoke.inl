@@ -192,6 +192,7 @@ bool runRuntimeGrinderAnimationSmoke(const RuntimeConfig& config, std::string& e
             << " colors=" << std::hex << expected[first] << ',' << actual[first] << std::dec;
         return text.str();
     };
+    int failedRestore = 0;
     const auto restore = [&](RuntimeWindowState& s, bool snapshot) {
         if (snapshot) for (int id : s.pendingPathObjectIds) {
             const auto behavior = s.behaviors.find(id);
@@ -207,8 +208,19 @@ bool runRuntimeGrinderAnimationSmoke(const RuntimeConfig& config, std::string& e
             || !ini.loadFromString(saved.str())) return std::unique_ptr<RuntimeWindowState>{};
         auto storage = std::make_unique<RuntimeWindowState>(); seedRuntimeLoadScratch(*storage, s, false);
         if (!materializeRuntimeLoadStateFromIni(*storage, ini, error)) {
-            std::ofstream diagnostic("build/issue21_06_grinder_failed_restore.ini", std::ios::binary | std::ios::trunc);
-            diagnostic << saved.str(); return std::unique_ptr<RuntimeWindowState>{};
+            if (const char* folder = std::getenv("CONCORD_GRINDER_DIR"); folder && *folder) {
+                const auto path = std::filesystem::path(folder)
+                    / ("restore-failure-" + std::to_string(++failedRestore) + ".ini");
+                if (std::filesystem::exists(path)) {
+                    error += " (prior restore evidence retained)";
+                } else {
+                    std::ofstream diagnostic(path, std::ios::binary);
+                    diagnostic << saved.str();
+                    diagnostic.close();
+                    if (!diagnostic) error += " (could not record failed restore)";
+                }
+            }
+            return std::unique_ptr<RuntimeWindowState>{};
         }
         initializeRuntimeNavigation(*storage); completeRuntimeWorldRefresh(*storage);
         if (snapshot && !materializeRuntimeMultiplayerSnapshotExtension(*storage, ini, error))

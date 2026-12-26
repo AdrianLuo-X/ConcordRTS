@@ -34,6 +34,7 @@ bool runRuntimeBuildingSaleSmoke(RuntimeWindowState& live, std::string& error) {
     const auto run = [&](const BuildingType& building, int hz, int unfinished) {
         scene = building.id + " hz=" + std::to_string(hz) + " unfinished=" + std::to_string(unfinished);
         auto box = make(hz); auto& s = *box; RuntimeSnapshotActiveStateScope active(s);
+        if (!prepareRuntimeFlatTestWalls(s, error)) return fail("wall projection: " + error);
         WorldObjectInstance object; object.instanceId=1; object.type=building.id; object.kind=WorldObjectKind::Structure;
         object.owner=s.economy.owner; object.alive=true; object.currentAmmo=-1; object.x=object.y=64;
         object.cell=runtimeCellKey(64,64); object.mission="Guard"; object.health=runtimeMaxHealthForObject(s,object);

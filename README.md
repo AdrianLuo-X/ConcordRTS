@@ -16,6 +16,11 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-26 · 工业工厂折扣与控制塔出售
+
+- 新增[工业工厂订单测试](#factory-plant-orders)，核对占领、供电不足、易主与出售时的计价和退款。
+- 补充读档后出售控制塔的测试，核对步兵数量和归属。修复平地测试场景清空地形后缺少墙体存档信息的问题。
+
 ### 2026-12-26 · 支援能力充能与再次施放
 
 - 增加[支援能力周期测试](#support-cycle)，检查首次就绪、选点预览、保护到期和再次施放。
@@ -683,6 +688,37 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="factory-plant-orders"></a>
+#### 核对工业工厂易主后的订单价格
+
+先按[生产流水测试](#production-ledger-check)生成普通生产配置。选择标准造价，保留一个电脑对手。测试会在开局阶段建成两座战车工厂。示例使用自备的 `xtn04t2` 地图。请在没有其他专项测试开关的 PowerShell 会话中运行。
+
+```powershell
+$old = $env:CONCORD_COMMAND_SMOKE_FACTORY_PLANT_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_FACTORY_PLANT_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/production-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./local_data/resources/mix_exports/multimd/xtn04t2.map
+    if ($LASTEXITCODE) { throw 'Factory plant test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_FACTORY_PLANT_ONLY = $old
+}
+```
+
+测试先完成七笔生产订单，再将资金设为 5,000，加入两笔坦克订单。最后的 `Factory plant` 行列出原价、折后价、首笔扣款、出售收入和最终余额。
+
+| 操作 | 已开始扣款的订单 | 等待订单的单价 |
+| --- | ---: | ---: |
+| 工业工厂归对手 | 尚未开工 | 700 |
+| 占领工厂，降低发电量 | 525 | 525 |
+| 部分扣款后失去工厂 | 525 | 700 |
+| 夺回工厂 | 525 | 525 |
+| 读档并出售工厂 | 525 | 700 |
+
+分别在连续运行和读档后取消订单。先取消等待订单，再暂停并取消生产中的订单。最终余额应为 6,000，包含一次出售收入 1,000。测试还核对对手资金、双方坦克数量和两次运行的队列状态。
 
 <a id="support-cycle"></a>
 #### 核对支援能力何时可以再次施放

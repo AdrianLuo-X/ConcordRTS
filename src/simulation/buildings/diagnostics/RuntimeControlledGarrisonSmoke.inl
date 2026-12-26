@@ -18,6 +18,7 @@ bool runRuntimeControlledGarrisonSmoke(RuntimeWindowState& live, std::string& er
             TerrainCell cell;cell.x=x;cell.y=y;cell.cellIndex512=runtimeCellKey(x,y);cell.tileIndex=0;
             s.world.accessTerrainCells().push_back(cell);
         }
+        if (!prepareRuntimeFlatTestWalls(s, error)) return fail(label + " wall projection: " + error);
         const auto add=[&](RuntimeBuildKind kind,const std::string& type,RuntimeCellPoint cell) {
             auto* object=addRuntimeObjectInstance(s,kind,type,cell);if(!object)return -1;
             object->mission="Sleep";object->weaponCooldownTicksRemaining=100000;
@@ -97,6 +98,56 @@ bool runRuntimeControlledGarrisonSmoke(RuntimeWindowState& live, std::string& er
         loaded->selectedObjectIds={controlledId};
         if(queueRuntimeOccupyTarget(*loaded,*findObjectById(*loaded,hostId)))return fail(label+" restored order entered");
         ++saves;
+
+        // Exercise the restored branch independently. A brownout can affect
+        // operation, but it must never leave ownership and the link at odds.
+        if (controllerType == "YAPSYT") {
+            auto& branch = *loaded;
+            RuntimeSnapshotActiveStateScope restoredScope(branch);
+            const auto population = [&](const std::string& house) {
+                const auto& objects = branch.world.getObjects();
+                return std::count_if(objects.begin(), objects.end(), [&](const auto& unit) {
+                    return unit.alive && unit.kind == WorldObjectKind::Infantry && unit.owner == house;
+                });
+            };
+            const auto& side = branch.economy.owner;
+            const int before = branch.economy.credits;
+            const auto* tower = findObjectById(branch, sourceId);
+            const auto* towerType = findRuntimeBuildingTypeById(branch.rules, controllerType);
+            if (!tower || !towerType || !tower->poweredOperational
+                || population(side) != 2 || population("Russians") != 0)
+                return fail(label + " restored tower or population");
+            const int refund = runtimeBuildingSaleRefund(towerType, branch.rules.getRefundPercent());
+            if (neutral) {
+                for (auto& object : branch.world.accessObjects()) {
+                    if (object.owner == side && object.type == "NANRCT") object.health = 1;
+                }
+                rebuildRuntimeEconomyPower(branch);
+                ++branch.tick;
+                advanceRuntimeEffects(branch);
+                advanceRuntimeSimulation(branch);
+                completeRuntimeWorldRefresh(branch);
+                tower = findObjectById(branch, sourceId);
+                if (!tower || tower->poweredOperational || branch.economy.powerProduced >= branch.economy.powerUsed)
+                    return fail(label + " tower brownout");
+            }
+            const bool linked = branch.specialMechanisms.mindControlLinks().contains(controlledId);
+            const auto* captive = findObjectById(branch, controlledId);
+            if ((!neutral && !linked) || !captive || captive->owner != (linked ? side : "Russians")
+                || population(side) != 1 + int(linked) || population("Russians") != int(!linked)
+                || branch.economy.credits != before)
+                return fail(label + " tower control before sale");
+            if (!sellRuntimeStructure(branch, sourceId) || sellRuntimeStructure(branch, sourceId)
+                || findObjectById(branch, sourceId) || branch.economy.credits != before + refund)
+                return fail(label + " tower sale");
+            captive = findObjectById(branch, controlledId);
+            if (!captive || captive->owner != "Russians" || population(side) != 1 || population("Russians") != 1
+                || branch.specialMechanisms.mindControlLinks().contains(controlledId)
+                || branch.pendingOccupyTargets.contains(controlledId))
+                return fail(label + " stale control after sale");
+            std::cout << "Tower sale: " << label << " lowPower=" << neutral
+                << " linkedBeforeSale=" << linked << " refund=" << refund << " released=1\n";
+        }
 
         // A retained or late pending order must revalidate at actual arrival.
         s.pendingOccupyTargets[controlledId]=hostId;

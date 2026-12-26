@@ -40,6 +40,7 @@ bool runRuntimeChaosTargetingSmoke(RuntimeWindowState& live,std::string& error) 
             TerrainCell cell;cell.x=x;cell.y=y;cell.cellIndex512=runtimeCellKey(x,y);cell.tileIndex=0;
             s.world.accessTerrainCells().push_back(cell);
         }
+        if (!prepareRuntimeFlatTestWalls(s, error)) return fail(label + " wall projection: " + error);
         const auto add=[&](RuntimeBuildKind kind,const std::string& type,const std::string& owner,RuntimeCellPoint cell) {
             auto* o=addRuntimeObjectInstance(s,kind,type,cell);if(!o)return -1;
             o->owner=owner;o->mission="Sleep";o->weaponCooldownTicksRemaining=100000;
