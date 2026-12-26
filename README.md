@@ -16,6 +16,11 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-26 · 机场满位与备降
+
+- 增加[机场满位测试](#airport-capacity)，检查四架飞机在出发机场被毁后的等待、分批占位、降落与补弹，并对照普通读档和联机快照。
+- 返航测试从实际停机位置核对起飞坐标，逐步检查机位保留。组合用例切换工厂类型时刷新占用缓存，避免旧建筑的占地挡住新出口。
+
 ### 2026-12-26 · 爆炸伤害与击杀归属
 
 - 新增[伤害结算测试](#damage-timeline)，检查同一弹头在爆心、边缘和范围外对不同装甲的伤害，分别记录驻军建筑、载具与乘员的生命值。
@@ -663,6 +668,41 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="airport-capacity"></a>
+#### 复现机场满位时的备降
+
+准备[开局计时测试](#skirmish-timing-check)生成的普通离线配置，关闭无冷却、模组和自定义模式规则。使用仓库提供的测试地图，将资源目录换成自己的本地目录。选择一个未使用的输出目录。
+
+```powershell
+$folder = New-Item -ItemType Directory -Path ./results/airport-01 -ErrorAction Stop
+$log = Join-Path $folder.FullName 'diversion.txt'
+$previous = $env:CONCORD_COMMAND_SMOKE_AIRPORT_CAPACITY_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_AIRPORT_CAPACITY_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./tests/fixtures/aircraft_motion_flat_lake.map |
+        Out-File -FilePath $log -Encoding utf8 -NoClobber
+    if ($LASTEXITCODE) { throw 'Airport capacity test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_AIRPORT_CAPACITY_ONLY = $previous
+}
+Select-String -Path $log -Pattern '^Airport diversion ', '^Airport capacity '
+```
+
+两座机场各停四架飞机。第一组奉命出击，每架发射一次后，出发机场被毁。备用机场仍停着四架飞机。测试在四架返航飞机连续等待两秒后存档，再让一架停放的飞机离场。此时只允许一架返航飞机占用空出的 2 号机位。三秒后释放其余机位。机位从 0 开始编号。
+
+`waitTick` 是记录等待状态的模拟步号，`serviceTick` 是四架飞机都已停妥并补弹的步号。两种机场各跑三档模拟频率，本次两组的结果相同。
+
+| 每秒模拟步数 | waitTick | serviceTick | firstPad | reloaded |
+| ---: | ---: | ---: | ---: | ---: |
+| 15 | 703 | 2049 | 2 | 4 |
+| 30 | 1401 | 4094 | 2 | 4 |
+| 60 | 2802 | 8187 | 2 | 4 |
+
+测试以原先停放飞机的实际坐标和朝向为落点参照，逐步比较连续运行、普通读档和联机快照恢复后的飞行任务、机位和弹药。本次共完成 37,696 次配对检查。以上数值只对应这张测试地图及普通规则。
 
 <a id="damage-timeline"></a>
 #### 检查爆炸伤害和击杀归属

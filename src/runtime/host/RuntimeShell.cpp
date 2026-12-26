@@ -59390,6 +59390,7 @@ bool runRuntimeNeutralBuildingPaletteRenderContractCheck(
 #include "simulation/ai/diagnostics/RuntimeAircraftTurnSmoke.inl"
 #include "simulation/ai/diagnostics/RuntimeAircraftAmmoSmoke.inl"
 #include "simulation/ai/diagnostics/RuntimeAirportLossSmoke.inl"
+#include "simulation/ai/diagnostics/RuntimeAirportCapacitySmoke.inl"
 #include "ui/selection/diagnostics/RuntimeAircraftSelectionSmoke.inl"
 #include "simulation/abilities/chrono/diagnostics/RuntimeTemporalAlliesSmoke.inl"
 #include "simulation/abilities/chrono/diagnostics/RuntimeTemporalFrozenUiSmoke.inl"
@@ -61067,6 +61068,15 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
     if (std::getenv("CONCORD_COMMAND_SMOKE_DAMAGED_POWER_ONLY")) {
         std::string error;
         if (!runRuntimeDamagedPowerSmoke(makeProductionProbe, error)) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (const char* selector = std::getenv("CONCORD_COMMAND_SMOKE_AIRPORT_CAPACITY_ONLY");
+        selector && std::strcmp(selector, "1") == 0) {
+        std::string error;
+        if (!runRuntimeAirportCapacitySmoke(makeProductionProbe, error)) {
             std::cerr << error << '\n';
             return 1;
         }
@@ -63202,6 +63212,9 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
                     return 1;
                 }
                 variantFactory->type = expectation.factoryId;
+                // This probe changes the footprint without advancing the tick.
+                invalidateRuntimeTickOccupancyCache(factoryDoorProbe);
+                invalidateRuntimeObjectProjectionCache(factoryDoorProbe);
                 variantFactory->health =
                     std::max(1, variantFactoryRules->strength);
                 factoryDoorProbe.structureFootprints =
@@ -65043,7 +65056,10 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
             && departingAircraft->level == departingAircraft->flightLevel
             && departingAircraft->flightLevel
                 == runtimeAircraftCruiseLevel(airportProbe)
-            && !departingAircraft->hasRenderPosition
+            // A fixed-wing sortie starts at the fractional pad anchor.
+            && departingAircraft->hasRenderPosition
+            && departingAircraft->renderX == dockRenderX[0]
+            && departingAircraft->renderY == dockRenderY[0]
             && runtimeAircraftSpriteLiftPixels(*departingAircraft, true) == 34
             && airportProbe.behaviors.find(departingAircraft->instanceId)
                 != airportProbe.behaviors.end();
@@ -65066,6 +65082,11 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
                 findObjectById(airportProbe, dockedAircraftIds[0]);
             if (aircraft == nullptr || !aircraft->alive) {
                 break;
+            }
+            if (aircraft->dockedToObjectId != airfield.instanceId || aircraft->dockIndex != 0) {
+                std::cerr << "Aircraft lost its reserved pad during flight at tick "
+                          << airportProbe.tick << '\n';
+                return 1;
             }
             const RuntimeCellPoint aircraftCell =
                 runtimeCellPointForObject(*aircraft);
