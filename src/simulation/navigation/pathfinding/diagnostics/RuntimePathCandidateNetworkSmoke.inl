@@ -43,6 +43,50 @@ void textFile(const fs::path& path,const std::string& text){
  std::string error;check(runtimeWriteFileAtomically(path,[&](std::ostream& out,std::string& e){out<<text;if(!out){e="S37 output write failed";return false;}return true;},error),error);
 }
 int marker(const fs::path& path){std::ifstream in(path);int tick=-1;if(in)in>>tick;return tick;}
+
+// Only the running peers use these two progress counters. A reader must
+// see either the old tick or the new tick, never a partly written number.
+// Keep durable writes for checkpoints, saves, reports and completed runs.
+class PeerProgress {
+public:
+    void publish(const fs::path& path, int tick) {
+        const auto value = std::to_string(tick);
+        if (!live || tick == 0 || tick == SaveTick || tick == finalTick()) {
+            textFile(path, value);
+            return;
+        }
+        if (scratch.empty()) {
+            scratch = path;
+            scratch += ".publishing";
+            check(fs::create_directory(scratch), "progress directory already exists");
+        }
+        const auto next = scratch / path.filename();
+        std::ofstream output(next, std::ios::binary);
+        output << value;
+        output.close();
+        check(static_cast<bool>(output), "could not close progress file");
+        std::error_code ec;
+        // On Windows the reader may briefly hold the previous file open.
+        for (unsigned attempt = 0; attempt < 64; ++attempt) {
+            fs::rename(next, path, ec);
+            if (!ec) return;
+            std::this_thread::yield();
+        }
+        // Preserve the failed staging file. Use the original writer for
+        // this and subsequent ticks if atomic publication is unavailable.
+        live = false;
+        textFile(path, value);
+    }
+
+private:
+    static bool enabled() {
+        const char* option = std::getenv("CONCORD_PATH_CANDIDATE_LIVE_PROGRESS");
+        return option && std::strcmp(option, "1") == 0;
+    }
+    bool live = enabled();
+    fs::path scratch;
+};
+
 std::string hex(std::uint64_t value){std::ostringstream out;out<<std::hex<<std::setw(16)<<std::setfill('0')<<value;return out.str();}
 void initializeActualMap(RuntimeWindowState& state,const RuntimeConfig& config,bool preparePresentation=false){
  state.config=config;state.runtimePreferencePersistenceEnabled=false;applyRuntimeConfigPreferences(state);
@@ -89,6 +133,7 @@ void verifyNativeProductionProgress(const RuntimeWindowState& state,const Runtim
  checkpoints[house.canonicalOwner]={order,economy->credits};
 }
 struct Evidence {
+ PeerProgress progress;
  RuntimeWindowState& state;fs::path dir;std::string role;std::ofstream hashes,objects,commands,production,paths;std::vector<double> times;std::map<std::string,ProductionCheckpoint> productionCheckpoints;int last=-1;
  const bool checkpointSnapshotsOnly;
  Evidence(RuntimeWindowState& world,fs::path path,std::string peer,bool checkpointOnly):state(world),dir(std::move(path)),role(std::move(peer)),
@@ -122,7 +167,7 @@ struct Evidence {
   writeProductionRows(state,production);hashes.flush();objects.flush();commands.flush();production.flush();check(hashes&&objects&&commands&&production,"evidence write failed");
   check(state.multiplayerGameplayCommandsNoOp==0,"fixed native recipe produced a gameplay no-op at tick "+std::to_string(state.tick));
   if(state.tick==55||state.tick==SaveTick){check(state.humanHouseAuthorities.size()==2,"native production proof requires the fixed two human houses");for(const auto& house:state.humanHouseAuthorities)verifyNativeProductionProgress(state,house,productionCheckpoints);}
-  last=state.tick;textFile(dir/(role+".observed"),std::to_string(state.tick));
+  last=state.tick;progress.publish(dir/(role+".observed"),state.tick);
  }
  void applied(std::span<const RuntimeMultiplayerLockstepApplyCommand> batch){
   check(state.multiplayerGameplayAuthorityLog.size()>=batch.size(),"original per-command authority result missing");std::size_t resultIndex=state.multiplayerGameplayAuthorityLog.size()-batch.size();
@@ -246,7 +291,7 @@ int run(){
   auto pump=bridge->pump(host&&before<target&&peerReady&&(before!=SaveTick||saveCommitted),1);check(pump.succeeded,"original bridge failed at tick "+std::to_string(world->tick)+": "+pump.error);
   if (presentation && world->tick != before && (world->tick % 20 == 0 || world->tick == target))
    presentation->present();
-  if(world->tick!=before){check(world->tick==before+1,"pump committed more than one tick");author(*world,*bridge,world->tick,authored);textFile(dir/(role+".input-ready"),std::to_string(world->tick));}
+  if(world->tick!=before){check(world->tick==before+1,"pump committed more than one tick");author(*world,*bridge,world->tick,authored);evidence.progress.publish(dir/(role+".input-ready"),world->tick);}
   if(host&&phase!="restore"&&world->tick==SaveTick&&peerReady&&!saveProposed){auto identity=runtimeMultiplayerSnapshotSmokeIdentity(*world,1000,"s37-save-60",RuntimeMultiplayerSnapshotKind::Save);check(exportRuntimeMultiplayerSnapshotV15(*world,identity,saveImage,error),"original Save export: "+error);
    RuntimeMultiplayerSaveLoadProposal proposal;proposal.timelineEpoch=bridge->lan().session().timelineEpoch();proposal.proposalId=1000;proposal.kind=RuntimeMultiplayerSaveLoadKind::Save;proposal.proposerPeerId="s37-host";proposal.descriptor=saveImage.descriptor;proposal.tick=identity.snapshotTick;proposal.snapshotId=identity.snapshotToken;proposal.snapshotFingerprint=saveImage.descriptor.snapshotFingerprint;auto proposed=bridge->proposeSaveLoad(proposal,saveImage.bytes);check(proposed.succeeded,"original Save proposal: "+proposed.reason);saveProposed=true;}
   for(const auto& handshake:bridge->lan().session().saveLoadHandshakes())if(handshake.proposal.proposalId==1000&&handshake.status==RuntimeMultiplayerSaveLoadStatus::Committed)saveCommitted=true;

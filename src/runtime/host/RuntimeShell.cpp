@@ -59218,6 +59218,7 @@ bool runRuntimeNeutralBuildingPaletteRenderContractCheck(
 #include "simulation/combat/damage/diagnostics/RuntimeDemoTruckFriendlyDamageSmoke.inl"
 #include "simulation/combat/targeting/diagnostics/RuntimeMinimumRangeSmoke.inl"
 #include "simulation/combat/damage/diagnostics/RuntimeReactorExplosionSmoke.inl"
+#include "simulation/combat/damage/diagnostics/RuntimeDamageTimelineSmoke.inl"
 #include "simulation/combat/damage/diagnostics/RuntimeOilExplosionSmoke.inl"
 #include "simulation/abilities/radiation/diagnostics/RuntimeRadiationDeathSmoke.inl"
 #include "simulation/abilities/radiation/diagnostics/RuntimeRadiationDeathAnchorSmoke.inl"
@@ -61066,6 +61067,15 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
     if (std::getenv("CONCORD_COMMAND_SMOKE_DAMAGED_POWER_ONLY")) {
         std::string error;
         if (!runRuntimeDamagedPowerSmoke(makeProductionProbe, error)) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (const char* selector = std::getenv("CONCORD_COMMAND_SMOKE_DAMAGE_TIMELINE_ONLY");
+        selector && std::strcmp(selector, "1") == 0) {
+        std::string error;
+        if (!runRuntimeDamageTimelineSmoke(makeProductionProbe, error)) {
             std::cerr << error << '\n';
             return 1;
         }

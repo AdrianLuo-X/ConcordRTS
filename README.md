@@ -16,6 +16,12 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-26 · 爆炸伤害与击杀归属
+
+- 新增[伤害结算测试](#damage-timeline)，检查同一弹头在爆心、边缘和范围外对不同装甲的伤害，分别记录驻军建筑、载具与乘员的生命值。
+- 让三方单位参与连锁爆炸，逐次核对死亡时刻、击杀归属与晋升经验，并检查读档后是否重复结算。
+- 本机双端测试增加可选的进度标记写法，减少等待磁盘的时间。实际存档和快照仍按原方式写入。
+
 ### 2026-12-26 · 移动射击与弹道测试
 
 - 修复车辆行驶时炮塔反复回正，导致侧方敌人一直在射程内却无法开火的问题。敌人离开后，车辆继续执行原来的移动命令。
@@ -657,6 +663,49 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="damage-timeline"></a>
+#### 检查爆炸伤害和击杀归属
+
+使用[开局计时测试](#skirmish-timing-check)生成的普通离线配置，关闭无冷却、模组和自定义模式规则。替换示例中的地图和资源路径。场景在内存中布置，存读比较也在内存中完成。
+
+```powershell
+$folder = New-Item -ItemType Directory -Path ./results/damage-01 -ErrorAction Stop
+$log = Join-Path $folder.FullName 'damage.txt'
+$previous = $env:CONCORD_COMMAND_SMOKE_DAMAGE_TIMELINE_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_DAMAGE_TIMELINE_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./maps/duel.map | Out-File -FilePath $log -Encoding utf8 -NoClobber
+    if ($LASTEXITCODE) { throw 'Damage timeline test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_DAMAGE_TIMELINE_ONLY = $previous
+}
+Select-String -Path $log -Pattern '^Blast ', '^Shelter ', '^Overkill ', '^Explosion ', '^Cascade ', '^Damage timeline '
+```
+
+`Blast` 在命中当步记录直接损失，不计后续辐射。测试从规则表读取装甲系数，独立计算预期值。下表为普通规则下的观测，距离以格为单位。
+
+| 距离 | 重甲损失 | 轻甲损失 |
+| --- | ---: | ---: |
+| 4 | 83 | 165 |
+| 8 | 15 | 30 |
+
+重甲目标在爆心损失 150 点，在距离爆心 9 格的测试点没有受伤。4 格处己方、盟友和敌方的重甲损失相同。另一组在 6 格处分别检查驻军建筑和载具，建筑与载具受损，两名乘员生命值保持不变。
+
+连爆场景在第 200 步向只剩 1 点生命的目标连续施加两次致命命中，首个击杀只记一次。随后两辆车同时被炸毁，各自的爆炸又命中一个目标。按 `request` 区分爆炸，按 `cascade` 关联同一条连锁记录。`Cascade` 中每方的三个数字依次为击杀数、损失数、得分。
+
+| 每秒模拟步数 | 首次爆炸 | 两次后续爆炸 |
+| ---: | ---: | ---: |
+| 15 | 201 | 202 |
+| 30 | 202 | 204 |
+| 60 | 204 | 208 |
+
+测试会在命中前、弹体飞行中和结算后存读并对照连续运行的结果。本次运行的末行是 `Damage timeline comparisons=11 impacts=9 restores=12 paired=147`。
+
+本机双端测试若因磁盘写入过慢而超时，可在两个测试进程中设置 `CONCORD_PATH_CANDIDATE_LIVE_PROGRESS=1`。每个进程先写完并关闭临时文件，再以同一文件系统内的重命名发布当前进度。保存点和终点仍使用原写法。该选项仅改变测试进程间的进度通知，默认关闭。此处用 240 步整局与第 60 步恢复的续局核对，两端以及两种写法的命令、生产、对象和路径记录一致。
 
 <a id="weapon-timeline"></a>
 #### 运行射程与弹道测试
