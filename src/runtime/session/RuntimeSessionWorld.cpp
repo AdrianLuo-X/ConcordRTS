@@ -1,4 +1,5 @@
 #include "simulation/movement/RuntimeDeploymentMissions.h"
+#include "simulation/combat/targeting/RuntimeGuardScanProbe.h"
 #include "runtime/session/detail/RuntimeParasiteStunHostAdapter.h"
 #include "simulation/abilities/unit_special/RuntimeCamouflageStationary.h"
 #include "runtime/session/detail/RuntimeCamouflageStationaryHostAdapter.h"
@@ -28925,6 +28926,7 @@ bool advanceRuntimeGuardBehavior(RuntimeProductionHostState& state) {
             }
         }
 
+        RuntimeGuardScanProbe::observe(state.combatDetails, object.instanceId, state.tick, targetId);
         if (targetId < 0) {
             continue;
         }

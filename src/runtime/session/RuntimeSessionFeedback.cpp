@@ -4271,6 +4271,7 @@ bool advanceRuntimePlayerTravelOrders(RuntimeProductionHostState& state) {
         if (runtimePlayerActorTemporarilyCommandLocked(state, *actor)
             || runtimeFactoryDeliveryOwnsEgress(state, id)
             || state.combatDetails.hasPendingBurst(id)) continue;
+        bool endedGuardAttack = false;
         auto behavior = state.behaviors.find(id);
         if (behavior != state.behaviors.end()
             && behavior->second.kind == RuntimeBehaviorKind::Attack
@@ -4281,6 +4282,8 @@ bool advanceRuntimePlayerTravelOrders(RuntimeProductionHostState& state) {
                 && runtimePlayerGuardDestinationAllowsTarget(state, *actor, *target)) continue;
             // The enemy died, left vision, or escaped the guarded area. Stop
             // the temporary combat action and resume the retained destination.
+            endedGuardAttack = travel.kind == RuntimeMultiplayerGameplayTargetOrderKind::GuardDestination
+                && travel.guarding && behavior->second.autoAcquired && !behavior->second.returnToDeployed;
             cancelRuntimeCombatFire(state, id);
             eraseRuntimeBehavior(state, id);
             behavior = state.behaviors.end();
@@ -4296,6 +4299,9 @@ bool advanceRuntimePlayerTravelOrders(RuntimeProductionHostState& state) {
             if (travel.kind == RuntimeMultiplayerGameplayTargetOrderKind::AttackMove) {
                 state.playerCommands.travelling.erase(id);
             } else if (travel.guarding) {
+                // At the destination there is no return move to clear the old
+                // attack mission. Keep the standing order for the next contact.
+                if (endedGuardAttack) actor->mission = runtimeMissionName(RuntimeMissionIntent::Idle);
                 continue;
             } else {
                 state.playerCommands.travelling.at(id).guarding = true;

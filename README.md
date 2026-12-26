@@ -16,6 +16,11 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-26 · 守点单位恢复警戒
+
+- 修复守点单位仍在指定位置、自动攻击已经结束时，任务仍显示为攻击的问题。单位会保留守点命令，并在敌人返回时重新索敌。
+- 新增[警戒与索敌测试](#guard-timeline)，分别记录轮到扫描、锁定和发射的时刻，便于判断前线单位为何迟迟没有开火。
+
 ### 2026-12-25 · 编队通行与空地混编存读
 
 - 修复车辆在狭窄通道绕行时相向卡住的问题。车辆持续受阻后，选择绕行格时会检查同组车辆正在通过的路段。
@@ -646,6 +651,34 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="guard-timeline"></a>
+#### 运行警戒与索敌测试
+
+使用[开局计时测试](#skirmish-timing-check)生成的普通离线配置，关闭无冷却、模组和自定义模式规则。将示例路径换成自己有权使用的地图和资源，所选地形集需要包含可通行的平地。测试在内存中布置场景，每秒推进 30 个模拟步。
+
+```powershell
+$folder = New-Item -ItemType Directory -Path ./results/guard-01 -ErrorAction Stop
+$log = Join-Path $folder.FullName 'guard.txt'
+$previous = $env:CONCORD_COMMAND_SMOKE_GUARD_TIMELINE_ONLY
+try {
+    $env:CONCORD_COMMAND_SMOKE_GUARD_TIMELINE_ONLY = '1'
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config ./results/opening-01/samples/speed-3-instant-no-run-1/session.ini `
+        --resource-root ./game-data --local-data-root ./local_data `
+        --map ./maps/duel.map | Out-File -FilePath $log -Encoding utf8 -NoClobber
+    if ($LASTEXITCODE) { throw 'Guard timeline test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_GUARD_TIMELINE_ONLY = $previous
+}
+Select-String -Path $log -Pattern '^Guard result (rear|area) ', '^Guard timeline '
+```
+
+测试交换单位创建顺序，每种场景运行两次。全部通过时末行包含 `Guard timeline cases=36 failed=0`。比较同一场的 `Candidate` 与 `Guard result` 时，可用 `id` 和 `target` 对照候选对象和首次锁定对象。手动改令后应另看实际发射目标 `launchTarget`。
+
+- `scan` 是前线单位第一次实际扫描的时刻，`lock` 是首次选中敌人的时刻，`shot` 是第一枚弹丸的发射时刻。未发生的事件记作 `-1`。
+- 在本次普通规则测试中，先创建后方 80 辆车，再创建前线单位。后方全待机、仅一辆移动和全部移动时，前线单位分别在第 24、80、8 步首次扫描，当步就锁定了目标。三种情况下首发分别在第 38、80、38 步。可用 `activeRear` 核对首次扫描时正在移动的后方车辆数。
+- `area` 会让敌人先离开守区再返回。两种创建顺序下，`release` 与 `guard` 均为 97，脱离战斗时任务为 `Guard`。敌人在第 113 步返回，守点单位在第 120 步重新锁定。
 
 <a id="group-passage"></a>
 #### 运行编队通行测试

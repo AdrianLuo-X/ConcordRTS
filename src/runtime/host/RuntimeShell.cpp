@@ -1,4 +1,5 @@
 #include "simulation/combat/targeting/RuntimeOpenTransportMuzzle.h"
+#include "simulation/combat/targeting/RuntimeGuardScanProbe.h"
 #include "runtime/session/detail/RuntimeParasiteStunHostAdapter.h"
 #include "simulation/movement/ground/RuntimeCommittedGroundMotion.h"
 #include "runtime/persistence/RuntimeSaveDocument.h"
@@ -59323,6 +59324,7 @@ bool runRuntimeNeutralBuildingPaletteRenderContractCheck(
 #include "audio/events/diagnostics/RuntimeCreditAudioSmoke.inl"
 #include "simulation/abilities/spawning/diagnostics/RuntimeDiskDrainSmoke.inl"
 #include "simulation/combat/targeting/diagnostics/RuntimeGuardRotationSmoke.inl"
+#include "simulation/combat/targeting/diagnostics/RuntimeGuardTimelineSmoke.inl"
 #include "simulation/ai/diagnostics/RuntimeAirRangeBonusSmoke.inl"
 #include "simulation/combat/targeting/diagnostics/RuntimeFireInTransportSmoke.inl"
 #include "simulation/movement/ground/diagnostics/RuntimeMoveToShroudSmoke.inl"
@@ -61063,6 +61065,14 @@ int runRuntimeCommandSmokeTest(const RuntimeConfig& config) {
     if (std::getenv("CONCORD_COMMAND_SMOKE_DAMAGED_POWER_ONLY")) {
         std::string error;
         if (!runRuntimeDamagedPowerSmoke(makeProductionProbe, error)) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        return 0;
+    }
+    if (std::getenv("CONCORD_COMMAND_SMOKE_GUARD_TIMELINE_ONLY")) {
+        std::string error;
+        if (!runRuntimeGuardTimelineSmoke(makeProductionProbe, error)) {
             std::cerr << error << '\n';
             return 1;
         }
