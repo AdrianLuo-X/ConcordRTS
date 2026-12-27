@@ -16,6 +16,11 @@ ConcordRTS 是使用 C++20 开发的 RTS 引擎工程，面向《命令与征服
 
 ## 更新记录
 
+### 2026-12-27 · 多分辨率输入与回放
+
+- 新增[点选、框选与命令回放测试](#selection-replay)，覆盖三种窗口尺寸、两档地图缩放和雷达点击。
+- 核对连续下令的单位列表、命令内容与反馈，并检查松开 Ctrl 和窗口失焦后的按键状态。
+
 ### 2026-12-27 · AI 防御建筑选择
 
 - 支持按阵营读取防御建筑优先顺序和地图覆盖，修正无武器战斗建筑的防御计数。
@@ -698,6 +703,35 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Game.ps1 -
 - `orders.csv` 中的 `order`、`first`、`paid` 是接单、首扣、付清的逻辑步号。`firstMs`、`paidMs` 从对应订单开始推进时计，不含暂停和队列采样。日志另列建筑放置与步兵出现的时刻。步兵出现后可能仍在走出通道。
 - `baseSteps`、`sidebarSteps`、`instantSteps` 从同一份已接单的队列分别量出规则速率、侧栏速率和即时完成所需的步数。它们是引擎内的对照值。实局余额按所选模式逐步核对，重复局比较逻辑事件，实时时长单列。
 - `inputs.txt` 保存程序和地图的摘要，`logs` 保留每局输出与退出码。重跑时换用新目录，先比输入和开局，再查第一笔不同的扣费。
+
+<a id="selection-replay"></a>
+#### 点选、框选与命令回放
+
+左键集成测试用隐藏窗口发送鼠标和键盘消息。窗口客户区分别为 1024×768、1280×720、1920×1080，每个尺寸各测 60×30 与 90×45 像素的地图格。缩放指地图格的屏幕尺寸，与系统显示缩放分开。
+
+在工程根目录用新的 PowerShell 会话运行。需已构建程序，并准备本地游戏资源和对应的遭遇战地图。用空的 `[Runtime]` 节启动，保留测试所需的支援能力。每次使用独立目录。
+
+```powershell
+$out = Join-Path $PWD ("results/pointer-" + [guid]::NewGuid().ToString("N"))
+[void][IO.Directory]::CreateDirectory($out)
+$cfg = Join-Path $out 'session.ini'
+Set-Content -LiteralPath $cfg -Value '[Runtime]' -Encoding Ascii
+try {
+    $env:CONCORD_COMMAND_SMOKE_MAP_LEFT_POINTER_ONLY = '1'
+    $env:CONCORD_MAP_LEFT_POINTER_OUTPUT = $out
+    ./bin/concord_runtime.exe --command-smoke-test `
+        --config $cfg --resource-root ./game-data --local-data-root ./local_data `
+        --map ./local_data/resources/mix_exports/multimd/dryheat.map
+    if ($LASTEXITCODE) { throw 'Pointer test failed.' }
+} finally {
+    $env:CONCORD_COMMAND_SMOKE_MAP_LEFT_POINTER_ONLY = $null
+    $env:CONCORD_MAP_LEFT_POINTER_OUTPUT = $null
+}
+```
+
+点选单位后用右键取消，再框选并检查 Ctrl 松开和窗口失焦。对同一目标按住 Ctrl 点击，再按住 Ctrl 和 Shift 点击。测试核对强制攻击、移动攻击的顺序与单位列表，并比较即时执行和解码回放后的命令队列、模拟摘要和指令反馈。雷达点击应移动视野，保持原有选择且不下达单位命令。
+
+成功时可见 `Viewport orders matched=18 radar jumps=18`，同时应有 `Map-left-pointer integration passed`。18 组来自六种显示组合和三条输入路径。`left-pointer-trace.txt` 内的 `windowEvent`、`command` 和 `viewport-` 行分别记录窗口消息、命令内容和交互结果。不同窗口的句柄会变化。跟踪文件含运行环境信息，仅供本地排查。
 
 <a id="defense-selection"></a>
 #### AI 防御建筑的筛选和落地

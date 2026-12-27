@@ -2226,6 +2226,7 @@ bool runRuntimeMapLeftPointerSmokeProbe(RuntimeWindowState& stock,std::ostream& 
             need(!state.leftPointer.active&&!state.leftPointer.moved&&state.uiClock==borrowedClock&&state.tick==21,
                 "first left input uses current loaded root and owned viewport without clock replacement");++loadCases;
         });
+#include "ui/input/diagnostics/RuntimeSelectionViewportSmoke.inl"
     trace<<"summary checks="<<checks<<" triples="<<triples<<" steps="<<steps<<" sourceReads="<<sourceReads
         <<" captureCases="<<captureCases<<" geometryCases="<<geometryCases<<" guards="<<guardCases
         <<" commandCases="<<commandCases<<" accepted="<<acceptedCommands<<" rejected="<<rejectedCommands
