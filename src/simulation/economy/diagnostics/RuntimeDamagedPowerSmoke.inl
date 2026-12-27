@@ -364,6 +364,75 @@ bool runRuntimeDamagedPowerSmoke(const MakeProbe& makeProbe, std::string& error)
     if (!extra) return fail("second generator");
     extra->health = 3;
     if (!verifyOwners(99, 100)) return fail("one point lost");
+    // Opt in only with both sound catalogs and the referenced samples installed.
+    // Resolve events without playing them or touching the player's volume settings.
+    if (const char* mode = std::getenv("CONCORD_POWER_AUDIO_SEQUENCE");
+        mode && std::string(mode) == "1") {
+        auto& probe = *control;
+        probe.runtimeSoundEffectsEnabled = true;
+        probe.runtimeSoundVolume = 100;
+        const auto gridCue = [](const std::string& intent) {
+            return intent == runtimeSoundIntentPowerOff || intent == runtimeSoundIntentPowerOn
+                || intent == runtimeSoundIntentLowPower;
+        };
+        const std::vector<std::string> lost{runtimeSoundIntentPowerOff, runtimeSoundIntentLowPower};
+        const std::vector<std::string> restoredCues{runtimeSoundIntentPowerOn};
+        for (int hz : {15, 30, 60}) {
+            for (int voice : {100, 0}) {
+                probe.config.fixedTickHz = hz;
+                probe.runtimeVoiceVolume = voice;
+                if (!loadRuntimeSoundDatabase(probe) || !probe.evaLoaded)
+                    return fail("power audio catalogs");
+                probe.runtimePowerStateObserved = false;
+                const int start = probe.tick + 60 * hz;
+                int checks = 0;
+                const auto sample = [&](int dt, bool localUp, bool remoteUp,
+                                        const std::vector<std::string>& expected) {
+                    ++checks;
+                    probe.tick = start + dt;
+                    auto* local = findMutableObjectById(probe, second);
+                    auto* otherPlant = findMutableObjectById(probe, remotePlant);
+                    if (!local || !otherPlant) return false;
+                    local->health = localUp ? 4 : 3;
+                    otherPlant->health = remoteUp ? 375 : 374;
+                    probe.runtimeSoundIntentHistory.clear();
+                    probe.runtimeSoundPlaybackHistory.clear();
+                    if (!verifyOwners(localUp ? 100 : 99, remoteUp ? 100 : 99)) return false;
+                    std::vector<std::string> intents, resolved;
+                    for (const auto& intent : probe.runtimeSoundIntentHistory)
+                        if (gridCue(intent)) intents.push_back(intent);
+                    for (const auto& cue : probe.runtimeSoundPlaybackHistory) {
+                        if (!gridCue(cue.intent)) continue;
+                        const bool eva = cue.intent == runtimeSoundIntentLowPower;
+                        const auto section = eva ? "EVA_LowPower"
+                            : cue.intent == runtimeSoundIntentPowerOff ? "PowerOff" : "PowerOn";
+                        const auto status = eva && !voice ? "eva-subtitle-only-muted" : "resolved";
+                        if (cue.tick != probe.tick || cue.eva != eva || cue.section != section
+                            || !cue.playable || cue.sample.empty() || cue.status != status
+                            || (eva && cue.volumePercent != voice)) return false;
+                        resolved.push_back(cue.intent);
+                    }
+                    return intents == expected && resolved == expected;
+                };
+                const int recovery = 4 + 6 * hz;
+                const int cooldown = 3 * hz;
+                const int nextRecovery = recovery + cooldown + 1;
+                if (!sample(0, true, true, {}) || !sample(1, true, false, {})
+                    || !sample(2, true, true, {}) || !sample(3, false, true, lost)
+                    || !sample(3, false, true, {}) || !sample(recovery - 1, false, true, {})
+                    || !sample(recovery, true, true, restoredCues)
+                    || !sample(recovery + cooldown - 1, false, true, {})
+                    || !sample(recovery + cooldown, false, true, {})
+                    || !sample(nextRecovery, true, true, restoredCues)
+                    || !sample(nextRecovery + cooldown, false, true, lost)
+                    || !sample(nextRecovery + cooldown, false, true, {}))
+                    return fail("power audio hz=" + std::to_string(hz) + " voice="
+                        + std::to_string(voice) + " check=" + std::to_string(checks));
+                std::cout << "Power audio passed hz=" << hz << " voice=" << voice
+                          << " checks=" << checks << '\n';
+            }
+        }
+    }
     std::cout << "Separate grids passed: 299/99 100/100 99/100 drain=100 refund=" << refund << '\n';
     if (!sameSample) return fail("grid advanced during repair load");
     if (!sameNext) return fail("first step after repair load");
